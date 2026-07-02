@@ -1,0 +1,124 @@
+{
+  "app_name": "Nocturne",
+  "theme": "dark",
+  "archetype": "5 (Luxury)",
+  "vibe": "Dark, moody, gothic aesthetic with emerald green accents. Cathedral, candlelight, velvet vibes.",
+  "colors": {
+    "background": {
+      "main": "#050505",
+      "surface": "#121212",
+      "surface_glass": "rgba(255, 255, 255, 0.03)",
+      "surface_highlight": "#1A1A1A"
+    },
+    "primary": {
+      "base": "#10B981",
+      "dark": "#047857",
+      "glow": "rgba(16, 185, 129, 0.3)"
+    },
+    "text": {
+      "primary": "#FFFFFF",
+      "secondary": "rgba(255, 255, 255, 0.7)",
+      "muted": "rgba(255, 255, 255, 0.4)"
+    },
+    "border": {
+      "subtle": "rgba(255, 255, 255, 0.08)",
+      "focus": "rgba(16, 185, 129, 0.5)"
+    }
+  },
+  "typography": {
+    "fonts": {
+      "headings": "'Cormorant Garamond', serif",
+      "body": "'Outfit', sans-serif"
+    },
+    "rules": {
+      "h1": "text-5xl sm:text-6xl font-medium tracking-tighter leading-none",
+      "h2": "text-3xl sm:text-4xl font-medium tracking-tight",
+      "h3": "text-2xl font-medium tracking-tight",
+      "body": "text-base leading-relaxed tracking-wide text-white/70",
+      "labels": "text-xs uppercase tracking-[0.2em] text-white/50 font-semibold"
+    }
+  },
+  "spacing_and_layout": {
+    "philosophy": "Generous Spacing, Optical Alignment, Tension via Asymmetry",
+    "container_padding": "p-8 md:p-12",
+    "bento_grid": {
+      "landing": "grid-cols-1 md:grid-cols-12 gap-8",
+      "dashboard": "grid-cols-1 md:grid-cols-4 gap-6"
+    }
+  },
+  "surfaces_and_components": {
+    "cards": "bg-white/[0.02] backdrop-blur-xl border border-white/[0.08] rounded-xl hover:bg-white/[0.04] transition-colors duration-300",
+    "glass_header": "bg-black/60 backdrop-blur-2xl border-b border-white/[0.08] sticky top-0 z-50",
+    "buttons": {
+      "primary": "bg-emerald-600 hover:bg-emerald-500 text-white rounded-none px-8 py-4 font-body tracking-wider transition-all duration-300 shadow-[0_0_20px_rgba(16,185,129,0.2)] hover:shadow-[0_0_30px_rgba(16,185,129,0.4)]",
+      "secondary": "bg-transparent border border-white/20 hover:border-white/50 text-white rounded-none px-8 py-4 transition-all duration-300"
+    },
+    "inputs": "bg-[#0A0A0A] border-b border-white/20 hover:border-emerald-500 focus:border-emerald-500 focus:outline-none focus:ring-0 rounded-none px-0 py-3 text-white placeholder-white/30 transition-colors rounded-none",
+    "piano_keys": {
+      "white": "bg-[#E5E5E5] text-black border border-black hover:bg-[#FFFFFF] active:bg-[#CCCCCC] active:scale-[0.98] transition-all rounded-b-md shadow-sm",
+      "black": "bg-[#111111] text-white border border-black/50 hover:bg-[#222222] active:bg-[#000000] active:scale-[0.98] transition-all rounded-b-sm shadow-md",
+      "highlighted_emerald": "bg-emerald-500 text-black shadow-[0_0_15px_rgba(16,185,129,0.6)]",
+      "highlighted_subtle": "bg-emerald-900/50 text-white border-emerald-500/50"
+    }
+  },
+  "pages_and_layouts": {
+    "landing_page": {
+      "hero": "Deep dark background with piano image overlay (opacity 0.3). Large Cormorant Garamond heading centered or offset. Emerald glowing primary button.",
+      "features": "Asymmetric bento grid showcasing generator, scales, and chords. High contrast."
+    },
+    "auth_page": {
+      "layout": "Centered glassmorphism card on a dark green velvet textured background. Google login button with minimalist icon.",
+      "form": "Minimalist input fields (bottom border only, no full box)."
+    },
+    "generator_page": {
+      "layout": "Split view or vertical stack. Top: Large text area for mood input (e.g. 'I want to feel like a vampire in a cathedral'). Bottom: Generated chord blocks mapping to the interactive piano.",
+      "chord_blocks": "Clickable cards displaying the chord name. When active, it glows emerald and highlights the freestyle notes on the piano."
+    },
+    "library_pages": {
+      "layout": "Dense control-room grid for browsing scales and chords. Quick play buttons.",
+      "interactive_piano": "Sticky bottom or fixed center widget that responds to the selected scale/chord."
+    },
+    "dashboard": {
+      "layout": "Sidebar navigation. Grid of saved progressions. Dark, functional, data-dense but elegant."
+    }
+  },
+  "motion_and_interactions": {
+    "hover_states": "Subtle brightness increase on cards, emerald glow on primary interactive elements.",
+    "page_transitions": "Fade in with slight upward movement (Framer motion).",
+    "piano_interaction": "Tactile press (scale transform), color bloom on note strike."
+  },
+  "icons_and_assets": {
+    "icon_library": "@phosphor-icons/react (Duotone or Light weight for elegant thin lines)",
+    "image_urls": [
+      {
+        "url": "https://images.unsplash.com/photo-1512733596533-7b00ccf8ebaf",
+        "description": "Dark close up of piano keys. Use for landing page hero background or texture.",
+        "category": "hero_background"
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1632008341003-5c6767c7d237",
+        "description": "Close up piano keyboard in dark setting. Use for feature section about the interactive piano.",
+        "category": "feature_image"
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1697382950743-4ad0301d49eb",
+        "description": "Dark green velvet texture. Use as a subtle background overlay for auth pages or premium sections (opacity 10-20%).",
+        "category": "texture_overlay"
+      }
+    ]
+  },
+  "testing_attributes": {
+    "requirement": "All interactive and key informational elements MUST include a 'data-testid' attribute.",
+    "convention": "kebab-case, role-based. e.g., 'data-testid=\"mood-input-textarea\"', 'data-testid=\"generate-progression-btn\"'"
+  },
+  "instructions_to_main_agent": [
+    "Install and use 'Cormorant Garamond' and 'Outfit' from Google Fonts.",
+    "Install @phosphor-icons/react for icons.",
+    "Use Tone.js for the interactive piano sound synthesis. Do not use generic placeholders.",
+    "For the piano component, ensure white and black keys overlap correctly using absolute positioning or CSS grid.",
+    "Ensure the mood input area feels grand and inviting, using the serif font.",
+    "Ensure dark mode is forced. Do not implement a light mode toggle as the brand identity is inherently dark/gothic.",
+    "Use framer-motion for smooth entrance animations of the chord progressions.",
+    "Implement Shadcn UI components but heavily override them to remove the default rounded borders and gray backgrounds, pushing towards sharp edges, 1px subtle borders, and deep black/emerald tones."
+  ]
+}
