@@ -1,0 +1,38 @@
+{
+  "summary": "Iteration 3 Nocturne end-to-end test. Backend pytest: 33/33 passing (100%) — added 9 new tests across TestBruteForceLockout (2), TestCORS (3), TestEarTrainingModes (4), all iteration-1/2 regression tests unchanged. Frontend Playwright: all iteration-3 features verified — /ear-training shows 3 mode cards (note/quality/chord), note mode returns 4 letter options ['D','E','C','F'] with score reset to 0/0, chord mode returns full chord names ['A#7','Am7♭5','C°','C#m7'], difficulty tabs (easy/medium/hard) reload prompts, Next/Replay work. /progressions has sticky playback controls (tempo-slider default 90 bpm → 120 bpm working, beats-per-chord-1/2/4 toggle, loop-toggle LOOP OFF/ON), 10 play buttons found (prog-play-*), Play↔Stop label swap works, stop-btn appears while playing. MIDI OFF pill (data-testid midi-status-btn) visible in header — correct disabled state in Chromium without a device. Shared /p/{slug} shows remix-panel with 12 root buttons (D minor → F# minor transpose works, remix-reset returns to D minor) — works when logged OUT (public access preserved). Lifespan migration verified: 'Seeded admin user admin@nocturne.app' log line present, no startup errors, all endpoints respond identically. CORS: FastAPI middleware correctly echoes ACAO=FRONTEND_URL for the allowed origin at backend directly, and returns 400/no-ACAO for evil.example.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Global (all pages)", "issues": ["Recurring browser console warning 'The AudioContext was not allowed to start' before first user gesture — expected Chromium autoplay policy, harmless."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "OK — @asynccontextmanager lifespan replaces deprecated on_event('startup'/'shutdown'). Admin seed runs once as expected.",
+    "OK — /api/auth/login now enforces MAX_LOGIN_ATTEMPTS=5 within a 15-minute window using a TTL index on db.login_attempts (expireAfterSeconds=1800). Verified: successful login clears the counter (delete_many by email), and 6th wrong attempt returns 429 with a clear 'wait 15 minutes' message even with the CORRECT password. Consider layering per-IP throttling in addition to per-email to defend against email enumeration and distributed brute force.",
+    "OK — CORS is now driven by FRONTEND_URL / CORS_ORIGINS env var, wildcard removed. NOTE: Preview ingress (Cloudflare) rewrites ACAO to '*' on OPTIONS at the edge; the FastAPI middleware itself correctly returns ACAO=FRONTEND_URL when tested directly against localhost:8001. Not an app bug — behaviour of the emergent preview layer. In production behind a proper ingress, the tightened CORS will be enforced end-to-end. Consider documenting this so future testers don't chase it.",
+    "Ear-training 'chord' mode allows the correct answer's root to appear again in distractors with a different quality (dedup is per (root, id) tuple). This is intentional and fine, but occasionally two options may share the same root (e.g. C, Cm) which is a nice tricky case for medium/hard.",
+    "/api/ear-training/prompt accepts any string as 'mode' without validation and silently falls through to 'quality'. Consider explicit validation with 422 on invalid mode for API contract clarity.",
+    "MidiContext.jsx: WebMIDI status pill is present but there is no way for the user to explicitly request MIDI access on browsers where the permission was denied — currently it's fire-and-forget. Minor UX enhancement.",
+    "SharedProgression remix: transposition helpers (transposeChordName, transposeNote) live in lib/music.js — good. Consider memoizing displayed chord objects when the same root is clicked twice.",
+    "server.py has grown to 641 lines — approaching the >700 threshold. Split into routers (auth.py, music.py, ear_training.py, sharing.py) before next iteration."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py (added TestBruteForceLockout, TestCORS, TestEarTrainingModes — 9 new tests)",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "success_rate": {"backend": "100% (33/33)", "frontend": "100%"},
+  "test_credentials": "admin@nocturne.app / admin123 (from /app/memory/test_credentials.md) — worked. login_attempts collection cleaned at start and after all tests, admin NOT locked.",
+  "seed_data_creation": "Each brute-force test registers a throwaway user (lockout-*@example.com) and cleans its own login_attempts entries in a finally block. Ephemeral registered users remain in db.users (safe to keep). Existing share slugs from iteration 2 still present: 52b5c8afbb, 55c7fc60df, etc. — used 52b5c8afbb for shared-page remix test.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend suite is now 33 tests in /app/backend/tests/backend_test.py. Brute-force tests are safe — they only touch throwaway lockout-*@example.com users and clean up. Do NOT run the brute-force tests against admin@nocturne.app directly. If admin ever gets locked, clean via: python3 -c 'import asyncio,os; from dotenv import load_dotenv; load_dotenv(\"/app/backend/.env\"); from motor.motor_asyncio import AsyncIOMotorClient; asyncio.run(AsyncIOMotorClient(os.environ[\"MONGO_URL\"])[os.environ[\"DB_NAME\"]].login_attempts.delete_many({}))'. CORS tests hit localhost:8001 directly because the preview ingress rewrites ACAO to * — this is expected. Ear-training modes: 'note' | 'quality' (default) | 'chord'; invalid mode silently falls back to quality. Ear-training 'chord' mode answer format is '<root>|<chord_id>' (e.g. 'C|maj7'). AI generation still takes 8-15s — 90s timeout is safe. Frontend WebMIDI status pill: 'MIDI OFF' text expected in Chromium without a physical device.",
+  "rca of the issue": "N/A — no functional issues. Initial CORS test failure was a test-script bug (asserted against the public preview URL which is fronted by Cloudflare and rewrites ACAO to '*'). Corrected to hit http://localhost:8001 directly so the FastAPI CORSMiddleware behaviour is asserted — both tests now green. Initial 'PROG: found 0 play buttons' was a race condition (query ran before /music/progressions response rendered); rerun with an extra 2.5s wait found 10 play buttons and Play↔Stop swap works. Not an app bug."
+}

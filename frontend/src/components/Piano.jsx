@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import { NOTES, isBlack, normalize } from "@/lib/music";
 import { playNote } from "@/lib/audio";
+import { useMidi } from "@/contexts/MidiContext";
 
 /**
  * Interactive piano keyboard.
@@ -24,6 +25,7 @@ export default function Piano({
   const highlighted = useMemo(() => new Set(highlightedNotes.map(normalize)), [highlightedNotes]);
   const freestyle = useMemo(() => new Set(freestyleNotes.map(normalize)), [freestyleNotes]);
   const root = rootNote ? normalize(rootNote) : null;
+  const { activeNoteNames } = useMidi();
 
   // Build white keys list across octaves; place black keys absolutely on top
   const whiteKeys = [];
@@ -51,6 +53,7 @@ export default function Piano({
     if (n === root) classes.push("root");
     if (highlighted.has(n)) classes.push("highlight");
     else if (freestyle.has(n)) classes.push("freestyle");
+    if (activeNoteNames.has(n)) classes.push("midi-live");
     return classes.join(" ");
   };
 

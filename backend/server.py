@@ -9,6 +9,7 @@ import logging
 import re
 import uuid
 import httpx
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List
 
@@ -38,11 +39,46 @@ EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY")
 EMERGENT_AUTH_SESSION_URL = "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data"
 
 # --- App / Router ---
-app = FastAPI(title="Nocturne API")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup
+    await db.users.create_index("email", unique=True)
+    await db.users.create_index("user_id", unique=True)
+    await db.user_sessions.create_index("session_token", unique=True)
+    await db.saved_progressions.create_index([("user_id", 1), ("created_at", -1)])
+    await db.shares.create_index("slug", unique=True)
+    await db.shares.create_index("favorite_id")
+    # TTL: auto-delete login attempts after 30 min
+    await db.login_attempts.create_index("timestamp", expireAfterSeconds=1800)
+
+    admin_email = os.environ.get("ADMIN_EMAIL", "admin@nocturne.app").lower()
+    admin_password = os.environ.get("ADMIN_PASSWORD", "admin123")
+    if not await db.users.find_one({"email": admin_email}):
+        await db.users.insert_one({
+            "user_id": new_user_id(),
+            "email": admin_email,
+            "name": "Admin",
+            "picture": None,
+            "password_hash": hash_password(admin_password),
+            "auth_provider": "password",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+        logger.info("Seeded admin user %s", admin_email)
+
+    yield
+    # Shutdown
+    client.close()
+
+
+app = FastAPI(title="Nocturne API", lifespan=lifespan)
 api = APIRouter(prefix="/api")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("nocturne")
+
+# --- Brute-force lockout config ---
+MAX_LOGIN_ATTEMPTS = 5
+LOCKOUT_WINDOW_MINUTES = 15
 
 
 # --- Models ---
@@ -108,11 +144,28 @@ async def register(payload: RegisterIn, response: Response):
 @api.post("/auth/login")
 async def login(payload: LoginIn, response: Response):
     email = payload.email.lower().strip()
+    now = datetime.now(timezone.utc)
+    window_start = now - timedelta(minutes=LOCKOUT_WINDOW_MINUTES)
+
+    # Brute-force check: recent failures for this email
+    failed_count = await db.login_attempts.count_documents({
+        "email": email,
+        "timestamp": {"$gte": window_start},
+    })
+    if failed_count >= MAX_LOGIN_ATTEMPTS:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many failed attempts. Please wait {LOCKOUT_WINDOW_MINUTES} minutes and try again.",
+        )
+
     user = await db.users.find_one({"email": email})
-    if not user or not user.get("password_hash"):
+    if not user or not user.get("password_hash") or not verify_password(payload.password, user["password_hash"]):
+        await db.login_attempts.insert_one({"email": email, "timestamp": now})
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    if not verify_password(payload.password, user["password_hash"]):
-        raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    # Success — clear failed attempts
+    await db.login_attempts.delete_many({"email": email})
+
     access = create_access_token(user["user_id"], email)
     refresh = create_refresh_token(user["user_id"])
     set_auth_cookies(response, access, refresh)
@@ -474,79 +527,115 @@ import random as _rand
 
 
 @api.get("/ear-training/prompt")
-async def ear_training_prompt(difficulty: str = "easy"):
-    """Return a random chord challenge with 4 answer options."""
+async def ear_training_prompt(mode: str = "quality", difficulty: str = "easy"):
+    """Return a random ear-training challenge.
+
+    Modes:
+    - 'note'    → guess a single note (root only, all 12 chromatic notes as options)
+    - 'quality' → guess the chord quality (Major/Minor/etc.)
+    - 'chord'   → guess the full chord name (root + quality)
+    """
     if difficulty == "hard":
-        pool = ["maj","min","dim","aug","sus2","sus4","maj7","min7","dom7","m7b5","dim7"]
+        chord_pool = ["maj","min","dim","aug","sus2","sus4","maj7","min7","dom7","m7b5","dim7"]
     elif difficulty == "medium":
-        pool = ["maj","min","dim","aug","maj7","min7","dom7"]
+        chord_pool = ["maj","min","dim","aug","maj7","min7","dom7"]
     else:
-        pool = ["maj","min","dim","aug"]
+        chord_pool = ["maj","min","dim","aug"]
 
-    answer_id = _rand.choice(pool)
+    if mode == "note":
+        # Difficulty: easy = natural notes only, medium+ = all 12
+        note_pool = ["C","D","E","F","G","A","B"] if difficulty == "easy" else NOTES
+        answer_note = _rand.choice(note_pool)
+        # 4 options including the answer
+        distractors = [n for n in note_pool if n != answer_note]
+        _rand.shuffle(distractors)
+        options = [answer_note] + distractors[:3]
+        _rand.shuffle(options)
+        return {
+            "prompt_id": uuid.uuid4().hex[:8],
+            "mode": "note",
+            "answer": answer_note,
+            "notes": [answer_note],  # frontend plays this as a single note
+            "options": [{"id": o, "label": o} for o in options],
+            "display": answer_note,
+        }
+
+    # For quality & chord modes, pick chord + root
+    answer_id = _rand.choice(chord_pool)
     answer_chord = next(c for c in CHORDS if c["id"] == answer_id)
-    root = _rand.choice(["C","D","E","F","G","A","B"])
+    root_pool = ["C","D","E","F","G","A","B"] if difficulty != "hard" else NOTES
+    root = _rand.choice(root_pool)
     tones = chord_notes(root, answer_chord["intervals"])
+    chord_symbol = answer_chord.get("symbol", "")
+    full_chord_name = f"{root}{chord_symbol}"
 
-    # 3 distractors of the same kind pool
-    distractor_ids = [c for c in pool if c != answer_id]
+    if mode == "chord":
+        # Options are full chord names — mix roots + qualities
+        options = [{"id": f"{root}|{answer_id}", "label": full_chord_name}]
+        seen = {(root, answer_id)}
+        while len(options) < 4:
+            r = _rand.choice(root_pool)
+            cid = _rand.choice(chord_pool)
+            if (r, cid) in seen:
+                continue
+            seen.add((r, cid))
+            sym = next(c for c in CHORDS if c["id"] == cid).get("symbol", "")
+            options.append({"id": f"{r}|{cid}", "label": f"{r}{sym}"})
+        _rand.shuffle(options)
+        return {
+            "prompt_id": uuid.uuid4().hex[:8],
+            "mode": "chord",
+            "answer": f"{root}|{answer_id}",
+            "root": root,
+            "chord_id": answer_id,
+            "chord_name": full_chord_name,
+            "notes": tones,
+            "options": options,
+            "display": full_chord_name,
+        }
+
+    # Default: 'quality' mode
+    distractor_ids = [c for c in chord_pool if c != answer_id]
     _rand.shuffle(distractor_ids)
-    distractors = distractor_ids[:3]
-    options = [answer_id] + distractors
-    _rand.shuffle(options)
+    options_ids = [answer_id] + distractor_ids[:3]
+    _rand.shuffle(options_ids)
 
     def format_opt(cid):
         c = next(x for x in CHORDS if x["id"] == cid)
-        return {"id": cid, "label": f"{c['name']}"}
+        return {"id": cid, "label": c["name"]}
 
     return {
         "prompt_id": uuid.uuid4().hex[:8],
+        "mode": "quality",
+        "answer": answer_id,
         "root": root,
         "chord_id": answer_id,
-        "chord_name": f"{root}{answer_chord.get('symbol','')}",
+        "chord_name": full_chord_name,
         "notes": tones,
-        "options": [format_opt(o) for o in options],
+        "options": [format_opt(o) for o in options_ids],
+        "display": full_chord_name,
     }
 
 
-# --- Startup: indexes + admin seed ---
-@app.on_event("startup")
-async def startup():
-    await db.users.create_index("email", unique=True)
-    await db.users.create_index("user_id", unique=True)
-    await db.user_sessions.create_index("session_token", unique=True)
-    await db.saved_progressions.create_index([("user_id", 1), ("created_at", -1)])
-    await db.shares.create_index("slug", unique=True)
-    await db.shares.create_index("favorite_id")
-
-    # Seed admin
-    admin_email = os.environ.get("ADMIN_EMAIL", "admin@nocturne.app").lower()
-    admin_password = os.environ.get("ADMIN_PASSWORD", "admin123")
-    existing = await db.users.find_one({"email": admin_email})
-    if not existing:
-        await db.users.insert_one({
-            "user_id": new_user_id(),
-            "email": admin_email,
-            "name": "Admin",
-            "picture": None,
-            "password_hash": hash_password(admin_password),
-            "auth_provider": "password",
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        })
-        logger.info("Seeded admin user %s", admin_email)
-
-
-@app.on_event("shutdown")
-async def shutdown():
-    client.close()
+# --- Startup / shutdown handled by lifespan (above) ---
 
 
 app.include_router(api)
 
+# --- CORS ---
+frontend_url = os.environ.get("FRONTEND_URL", "").strip()
+cors_env = os.environ.get("CORS_ORIGINS", "").strip()
+if cors_env and cors_env != "*":
+    _origins = [o.strip() for o in cors_env.split(",") if o.strip()]
+elif frontend_url:
+    _origins = [frontend_url]
+else:
+    _origins = []
+
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
+    allow_origins=_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )

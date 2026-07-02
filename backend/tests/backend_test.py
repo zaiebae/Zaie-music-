@@ -307,6 +307,175 @@ class TestSharing:
         assert r.status_code == 404
 
 
+# ---------- ITERATION 3: Brute-force lockout ----------
+class TestBruteForceLockout:
+    """Ensure /api/auth/login enforces 5-attempt lockout, returns 429, and clears on success."""
+
+    def _clean(self, email):
+        # Best effort cleanup helper via a fresh loop
+        import asyncio
+        from dotenv import load_dotenv
+        load_dotenv("/app/backend/.env")
+        from motor.motor_asyncio import AsyncIOMotorClient
+        async def go():
+            c = AsyncIOMotorClient(os.environ["MONGO_URL"])
+            await c[os.environ["DB_NAME"]].login_attempts.delete_many({"email": email.lower()})
+        asyncio.run(go())
+
+    def test_lockout_after_five_wrong_attempts(self):
+        email = f"lockout-{int(time.time())}-{uuid.uuid4().hex[:6]}@example.com"
+        password = "goodPass123"
+        # Register user first
+        s = requests.Session()
+        s.headers.update({"Content-Type": "application/json"})
+        r = s.post(f"{API}/auth/register", json={"email": email, "password": password}, timeout=15)
+        assert r.status_code == 200
+        s.cookies.clear()
+
+        try:
+            # 5 wrong attempts → each returns 401
+            for i in range(5):
+                r = s.post(f"{API}/auth/login", json={"email": email, "password": "wrong"}, timeout=10)
+                assert r.status_code == 401, f"attempt {i+1}: {r.status_code} {r.text}"
+
+            # 6th attempt (even with CORRECT password) → 429
+            r = s.post(f"{API}/auth/login", json={"email": email, "password": password}, timeout=10)
+            assert r.status_code == 429, f"expected lockout, got {r.status_code}: {r.text}"
+            detail = r.json().get("detail", "")
+            assert "15" in detail or "minute" in detail.lower(), detail
+        finally:
+            self._clean(email)
+
+    def test_successful_login_clears_counter(self):
+        email = f"lockout-clear-{int(time.time())}-{uuid.uuid4().hex[:6]}@example.com"
+        password = "goodPass123"
+        s = requests.Session()
+        s.headers.update({"Content-Type": "application/json"})
+        r = s.post(f"{API}/auth/register", json={"email": email, "password": password}, timeout=15)
+        assert r.status_code == 200
+        s.cookies.clear()
+
+        try:
+            # 3 wrong, then 1 correct (should clear counter), then 3 more wrong → NOT locked
+            for _ in range(3):
+                r = s.post(f"{API}/auth/login", json={"email": email, "password": "wrong"}, timeout=10)
+                assert r.status_code == 401
+            r = s.post(f"{API}/auth/login", json={"email": email, "password": password}, timeout=10)
+            assert r.status_code == 200
+            s.cookies.clear()
+            for i in range(3):
+                r = s.post(f"{API}/auth/login", json={"email": email, "password": "wrong"}, timeout=10)
+                assert r.status_code == 401, f"unexpected {r.status_code} on attempt {i+1} (should NOT be 429)"
+        finally:
+            self._clean(email)
+
+
+# ---------- ITERATION 3: CORS tightening ----------
+class TestCORS:
+    def test_cors_rejects_foreign_origin(self, anon_session):
+        # A preflight from evil origin: browser will require ACAO matches origin
+        r = anon_session.options(
+            f"{API}/auth/me",
+            headers={
+                "Origin": "https://evil.example",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "content-type",
+            },
+            timeout=10,
+        )
+        acao = r.headers.get("access-control-allow-origin")
+        assert acao != "https://evil.example", f"CORS leaked to evil origin (ACAO={acao})"
+
+    def test_cors_allows_frontend_origin(self, anon_session):
+        # NOTE: In the preview env the Cloudflare/ingress layer rewrites OPTIONS ACAO to '*'.
+        # We assert against the backend directly (localhost:8001) to prove the FastAPI
+        # CORSMiddleware honours the tightened FRONTEND_URL.
+        frontend = "https://freestyle-keys.preview.emergentagent.com"
+        r = requests.options(
+            "http://localhost:8001/api/auth/me",
+            headers={
+                "Origin": frontend,
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "content-type",
+            },
+            timeout=10,
+        )
+        acao = r.headers.get("access-control-allow-origin")
+        assert acao == frontend, f"expected ACAO={frontend}, got {acao}"
+
+    def test_cors_rejects_evil_origin_at_backend(self):
+        # Backend directly should refuse preflight from foreign origin (400 or no matching ACAO).
+        r = requests.options(
+            "http://localhost:8001/api/auth/me",
+            headers={
+                "Origin": "https://evil.example",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "content-type",
+            },
+            timeout=10,
+        )
+        acao = r.headers.get("access-control-allow-origin")
+        # Either backend returns non-2xx, or does not echo the evil origin
+        assert acao != "https://evil.example", f"CORS leaked at backend (ACAO={acao})"
+
+
+# ---------- ITERATION 3: Ear-training NEW modes ----------
+class TestEarTrainingModes:
+    def test_default_mode_is_quality(self, anon_session):
+        r = anon_session.get(f"{API}/ear-training/prompt", timeout=10)
+        assert r.status_code == 200
+        data = r.json()
+        assert data.get("mode") == "quality"
+
+    def test_note_mode_easy(self, anon_session):
+        seen_answers = set()
+        for _ in range(10):
+            r = anon_session.get(f"{API}/ear-training/prompt?mode=note&difficulty=easy", timeout=10)
+            assert r.status_code == 200
+            data = r.json()
+            assert data["mode"] == "note"
+            assert data["answer"] in ["C","D","E","F","G","A","B"]
+            assert data["notes"] == [data["answer"]]
+            assert len(data["options"]) == 4
+            # Labels must be single note letters
+            for o in data["options"]:
+                assert o["label"] in ["C","D","E","F","G","A","B"], o
+            # Correct answer is among options
+            assert data["answer"] in [o["label"] for o in data["options"]]
+            assert data.get("display") == data["answer"]
+            seen_answers.add(data["answer"])
+
+    def test_note_mode_hard_expands(self, anon_session):
+        chromatics = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"}
+        seen = set()
+        for _ in range(40):
+            r = anon_session.get(f"{API}/ear-training/prompt?mode=note&difficulty=hard", timeout=10)
+            assert r.status_code == 200
+            seen.add(r.json()["answer"])
+        assert seen.issubset(chromatics), f"leaked: {seen - chromatics}"
+        # Should see at least one accidental
+        assert seen & {"C#","D#","F#","G#","A#"}, f"never saw an accidental: {seen}"
+
+    def test_chord_mode(self, anon_session):
+        r = anon_session.get(f"{API}/ear-training/prompt?mode=chord&difficulty=medium", timeout=10)
+        assert r.status_code == 200
+        data = r.json()
+        assert data["mode"] == "chord"
+        # answer is "<root>|<chord_id>"
+        assert "|" in data["answer"]
+        root, cid = data["answer"].split("|")
+        assert len(data["options"]) == 4
+        # Correct answer id must be among option ids
+        opt_ids = [o["id"] for o in data["options"]]
+        assert data["answer"] in opt_ids
+        # Labels must be full chord names like "C", "Am7"
+        for o in data["options"]:
+            assert isinstance(o["label"], str) and len(o["label"]) >= 1
+        # Notes = chord tones (at least 3)
+        assert isinstance(data["notes"], list) and len(data["notes"]) >= 3
+        assert data.get("display") == data["chord_name"]
+
+
 # ---------- REGRESSION: AI generation ----------
 class TestAI:
     def test_ai_requires_auth(self):

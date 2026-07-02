@@ -1,7 +1,8 @@
 import React from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
-import { SignOut, User as UserIcon, MusicNotes } from "@phosphor-icons/react";
+import { useMidi } from "@/contexts/MidiContext";
+import { SignOut, User as UserIcon, MusicNotes, Waveform } from "@phosphor-icons/react";
 
 const navItems = [
   { to: "/generate", label: "Generate", testId: "nav-generate" },
@@ -15,7 +16,13 @@ const navItems = [
 
 export default function AppShell({ children }) {
   const { user, logout } = useAuth();
+  const { supported, connected, inputs, enabled, setEnabled } = useMidi();
   const navigate = useNavigate();
+  const midiTitle = !supported
+    ? "WebMIDI not supported in this browser"
+    : !connected
+      ? "No MIDI keyboard detected — plug in and refresh"
+      : `Connected: ${inputs.join(", ")}${enabled ? "" : " (muted)"}`;
 
   return (
     <div className="min-h-screen relative grain">
@@ -42,6 +49,23 @@ export default function AppShell({ children }) {
             ))}
           </nav>
           <div className="flex items-center gap-3">
+            {supported && (
+              <button
+                data-testid="midi-status-btn"
+                title={midiTitle}
+                onClick={() => setEnabled(!enabled)}
+                className={`hidden sm:flex items-center gap-2 px-3 py-1.5 border text-xs uppercase tracking-widest transition-colors ${
+                  connected && enabled
+                    ? "border-sky-400/60 text-sky-300 bg-sky-500/10"
+                    : connected
+                      ? "border-white/20 text-white/50"
+                      : "border-white/10 text-white/30"
+                }`}
+              >
+                <Waveform size={14} weight={connected && enabled ? "fill" : "regular"} />
+                MIDI {connected ? (enabled ? "ON" : "MUTED") : "OFF"}
+              </button>
+            )}
             {user?.picture ? (
               <img src={user.picture} alt="" className="w-8 h-8 rounded-full border border-white/10" />
             ) : (

@@ -1,38 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import AppShell from "@/components/AppShell";
-import { Play } from "@phosphor-icons/react";
+import { Play, Pause, Repeat, MetronomeIcon } from "@phosphor-icons/react";
 import { playChord } from "@/lib/audio";
-import { NOTES } from "@/lib/music";
-
-// Parse a chord name like "Am7", "Bm7♭5", "G7", "F#maj7", "C°" into note letters.
-function chordNameToNotes(name) {
-  if (!name) return [];
-  const rootMatch = name.match(/^([A-G])(#|b)?/);
-  if (!rootMatch) return [];
-  let root = rootMatch[1] + (rootMatch[2] || "");
-  const ALIASES = { Db: "C#", Eb: "D#", Gb: "F#", Ab: "G#", Bb: "A#" };
-  root = ALIASES[root] || root;
-  const rootIdx = NOTES.indexOf(root);
-  if (rootIdx < 0) return [];
-  const suffix = name.slice(rootMatch[0].length);
-
-  let intervals;
-  if (suffix === "" ) intervals = [0, 4, 7];
-  else if (suffix === "m") intervals = [0, 3, 7];
-  else if (suffix === "°") intervals = [0, 3, 6];
-  else if (suffix === "+") intervals = [0, 4, 8];
-  else if (suffix === "maj7") intervals = [0, 4, 7, 11];
-  else if (suffix === "m7") intervals = [0, 3, 7, 10];
-  else if (suffix === "7") intervals = [0, 4, 7, 10];
-  else if (suffix === "m7♭5" || suffix === "m7b5") intervals = [0, 3, 6, 10];
-  else if (suffix === "°7") intervals = [0, 3, 6, 9];
-  else if (suffix === "sus2") intervals = [0, 2, 7];
-  else if (suffix === "sus4") intervals = [0, 5, 7];
-  else intervals = [0, 4, 7]; // default major
-
-  return intervals.map(i => NOTES[(rootIdx + i) % 12]);
-}
+import { NOTES, chordNameToNotes } from "@/lib/music";
 
 function pitchesFor(notes) {
   const out = [];
@@ -50,38 +21,105 @@ function pitchesFor(notes) {
 export default function Progressions() {
   const [items, setItems] = useState([]);
   const [playingId, setPlayingId] = useState(null);
+  const [bpm, setBpm] = useState(90);
+  const [beatsPerChord, setBeatsPerChord] = useState(2);
+  const [loop, setLoop] = useState(false);
+  const stopRef = useRef(false);
+  const loopRef = useRef(loop);
+  const bpmRef = useRef(bpm);
+  const beatsRef = useRef(beatsPerChord);
+  useEffect(() => { loopRef.current = loop; }, [loop]);
+  useEffect(() => { bpmRef.current = bpm; }, [bpm]);
+  useEffect(() => { beatsRef.current = beatsPerChord; }, [beatsPerChord]);
 
   useEffect(() => {
     api.get("/music/progressions").then(({ data }) => setItems(data.progressions));
   }, []);
 
-  const playFull = async (item) => {
-    setPlayingId(item.id);
-    for (const c of item.chords) {
-      const notes = chordNameToNotes(c.chord_name);
-      if (notes.length) {
-        // eslint-disable-next-line no-await-in-loop
-        await playChord(pitchesFor(notes), "1n");
-      }
-      // eslint-disable-next-line no-await-in-loop
-      await new Promise((r) => setTimeout(r, 1200));
-    }
+  const stop = () => {
+    stopRef.current = true;
     setPlayingId(null);
+  };
+
+  const playFull = async (item) => {
+    if (playingId) { stop(); await new Promise(r => setTimeout(r, 60)); }
+    stopRef.current = false;
+    setPlayingId(item.id);
+    try {
+      do {
+        for (const c of item.chords) {
+          if (stopRef.current) break;
+          const notes = chordNameToNotes(c.chord_name);
+          if (notes.length) {
+            // eslint-disable-next-line no-await-in-loop
+            await playChord(pitchesFor(notes), "1n");
+          }
+          const dur = (60000 / bpmRef.current) * beatsRef.current;
+          // eslint-disable-next-line no-await-in-loop
+          await new Promise((r) => setTimeout(r, dur));
+        }
+      } while (loopRef.current && !stopRef.current);
+    } finally {
+      setPlayingId(null);
+    }
   };
 
   return (
     <AppShell>
-      <div className="mb-10">
-        <div className="uppercase text-xs tracking-[0.35em] text-emerald-400/80 mb-3">Reference</div>
-        <h1 className="font-serif text-5xl sm:text-6xl tracking-tighter">Iconic Progressions</h1>
-        <p className="text-white/50 mt-3 max-w-2xl">
-          The patterns behind pop, jazz, blues, and classical. Roman numerals describe the function — swap the key and the same progression fits any song.
-        </p>
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-6">
+        <div>
+          <div className="uppercase text-xs tracking-[0.35em] text-emerald-400/80 mb-3">Reference</div>
+          <h1 className="font-serif text-5xl sm:text-6xl tracking-tighter">Iconic Progressions</h1>
+          <p className="text-white/50 mt-3 max-w-2xl">
+            The patterns behind pop, jazz, blues, and classical. Roman numerals describe the function — swap the key and the same progression fits any song.
+          </p>
+        </div>
+      </div>
+
+      {/* Tempo / loop controls (sticky) */}
+      <div className="sticky top-16 z-30 mb-8 border border-white/[0.08] bg-black/70 backdrop-blur-xl px-5 py-4 flex flex-wrap items-center gap-6" data-testid="playback-controls">
+        <div className="flex items-center gap-3">
+          <MetronomeIcon size={18} className="text-emerald-400" weight="duotone" />
+          <label className="text-xs uppercase tracking-widest text-white/50">Tempo</label>
+          <input
+            data-testid="tempo-slider"
+            type="range" min="40" max="200" value={bpm}
+            onChange={(e) => setBpm(parseInt(e.target.value))}
+            className="accent-emerald-500 w-40"
+          />
+          <div className="font-mono text-lg text-emerald-400 min-w-[60px] tabular-nums" data-testid="tempo-value">{bpm} <span className="text-xs text-white/40">bpm</span></div>
+        </div>
+        <div className="flex items-center gap-2 border border-white/10">
+          {[1,2,4].map(b => (
+            <button
+              key={b}
+              data-testid={`beats-per-chord-${b}`}
+              onClick={() => setBeatsPerChord(b)}
+              className={`px-3 py-2 text-xs uppercase tracking-widest transition-colors ${beatsPerChord === b ? "bg-emerald-600 text-black" : "text-white/60 hover:text-white"}`}
+            >
+              {b} {b === 1 ? "beat" : "beats"}/chord
+            </button>
+          ))}
+        </div>
+        <button
+          data-testid="loop-toggle"
+          onClick={() => setLoop(!loop)}
+          className={`inline-flex items-center gap-2 border px-4 py-2 text-xs uppercase tracking-widest transition-colors ${
+            loop ? "border-emerald-500 text-emerald-400 bg-emerald-500/10" : "border-white/15 text-white/60 hover:border-emerald-500/60"
+          }`}
+        >
+          <Repeat size={14} weight={loop ? "fill" : "regular"} /> Loop {loop ? "on" : "off"}
+        </button>
+        {playingId && (
+          <button onClick={stop} data-testid="stop-btn" className="ml-auto inline-flex items-center gap-2 border border-red-500/40 text-red-300 px-4 py-2 text-xs uppercase tracking-widest hover:bg-red-500/10">
+            <Pause size={14} weight="fill" /> Stop
+          </button>
+        )}
       </div>
 
       <div className="grid md:grid-cols-2 gap-6">
         {items.map((p) => (
-          <div key={p.id} data-testid={`prog-card-${p.id}`} className="border border-white/[0.08] bg-white/[0.02] backdrop-blur-xl p-6 hover:border-emerald-500/30 transition-colors">
+          <div key={p.id} data-testid={`prog-card-${p.id}`} className={`border p-6 backdrop-blur-xl transition-colors ${playingId === p.id ? "border-emerald-500/70 chord-active bg-emerald-500/[0.03]" : "border-white/[0.08] bg-white/[0.02] hover:border-emerald-500/30"}`}>
             <div className="flex items-baseline justify-between mb-2 gap-3">
               <div className="font-serif text-3xl tracking-tight">{p.name}</div>
               <div className="text-xs uppercase tracking-widest text-emerald-400">{p.genre}</div>
@@ -91,7 +129,6 @@ export default function Progressions() {
               In the key of <span className="text-emerald-400/90 font-mono">{p.key}</span>
             </div>
 
-            {/* Chord chips: roman on top, actual chord name underneath */}
             <div className="flex flex-wrap gap-2 mb-5">
               {p.chords.map((c, i) => (
                 <div
@@ -108,11 +145,12 @@ export default function Progressions() {
             <div className="flex items-center gap-3 flex-wrap">
               <button
                 data-testid={`prog-play-${p.id}`}
-                onClick={() => playFull(p)}
-                disabled={playingId === p.id}
-                className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-black font-semibold uppercase tracking-widest text-xs px-4 py-2 transition-colors"
+                onClick={() => (playingId === p.id ? stop() : playFull(p))}
+                className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-black font-semibold uppercase tracking-widest text-xs px-4 py-2 transition-colors"
               >
-                <Play size={12} weight="fill" /> {playingId === p.id ? "Playing…" : "Play"}
+                {playingId === p.id
+                  ? <><Pause size={12} weight="fill" /> Stop</>
+                  : <><Play size={12} weight="fill" /> {loop ? "Loop" : "Play"}</>}
               </button>
               <div className="text-xs text-white/40 uppercase tracking-widest">Sounds like</div>
               <div className="text-sm text-white/70 italic flex-1">{p.example_songs}</div>
