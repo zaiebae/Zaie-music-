@@ -117,6 +117,16 @@ export default function Chords() {
                   <MusicNote size={14} weight="fill" /> Arpeggiate
                 </button>
               </div>
+              {active.typical_scales?.length > 0 && (
+                <div className="mb-6 border-l-2 border-emerald-500 pl-4 text-sm text-white/70">
+                  <div className="uppercase text-[10px] tracking-[0.3em] text-emerald-400/80 mb-1">Scales that sound good over it</div>
+                  <div className="flex flex-wrap gap-2 mt-1">
+                    {active.typical_scales.map(s => (
+                      <span key={s} className="font-mono text-xs px-2 py-1 border border-white/10 text-white/80">{s.replace('_',' ')}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="overflow-x-auto">
                 <Piano
                   startOctave={3}

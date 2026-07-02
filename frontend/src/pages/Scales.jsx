@@ -98,6 +98,15 @@ export default function Scales() {
               <button data-testid="play-scale-btn" onClick={playScale} className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-black font-semibold uppercase tracking-widest text-xs px-6 py-3 mb-8">
                 <Play size={14} weight="fill" /> Play scale
               </button>
+              {active.theory?.tip && (
+                <div className="mb-6 border-l-2 border-emerald-500 pl-4 text-sm text-white/70 leading-relaxed">
+                  <div className="uppercase text-[10px] tracking-[0.3em] text-emerald-400/80 mb-1">Theory</div>
+                  {active.theory.tip}
+                  {active.theory.characteristic_chord && (
+                    <div className="mt-2 text-xs text-white/50">Characteristic chord: <span className="text-emerald-400 font-mono">{active.theory.characteristic_chord}</span></div>
+                  )}
+                </div>
+              )}
               <div className="overflow-x-auto">
                 <Piano
                   startOctave={3}

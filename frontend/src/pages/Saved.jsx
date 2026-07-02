@@ -2,11 +2,12 @@ import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "@/lib/api";
 import AppShell from "@/components/AppShell";
-import { Trash, Play, MusicNotes } from "@phosphor-icons/react";
+import { Trash, Play, MusicNotes, DownloadSimple, Share, Copy } from "@phosphor-icons/react";
 import { playChord } from "@/lib/audio";
 import { NOTES } from "@/lib/music";
 import { toast, Toaster } from "sonner";
 import { formatApiError } from "@/lib/music";
+import { API_BASE, api as axiosApi } from "@/lib/api";
 
 function pitchesFor(notes) {
   const out = [];
@@ -57,6 +58,46 @@ export default function Saved() {
     }
   };
 
+  const downloadMidi = async (item) => {
+    try {
+      const res = await fetch(`${API_BASE}/midi/export`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          name: item.name || "progression",
+          key: item.key,
+          chords: item.chords,
+          tempo_bpm: 90,
+        }),
+      });
+      if (!res.ok) throw new Error();
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${(item.name || "progression").replace(/[^A-Za-z0-9_-]+/g, "_")}.mid`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success("MIDI downloaded");
+    } catch {
+      toast.error("Could not export MIDI");
+    }
+  };
+
+  const shareItem = async (item) => {
+    try {
+      const { data } = await axiosApi.post("/share", { favorite_id: item.id });
+      const url = `${window.location.origin}/p/${data.slug}`;
+      try { await navigator.clipboard.writeText(url); } catch {}
+      toast.success("Link copied — " + url, { duration: 6000 });
+    } catch (e) {
+      toast.error(formatApiError(e.response?.data?.detail) || "Could not create share link");
+    }
+  };
+
   return (
     <AppShell>
       <Toaster theme="dark" position="top-center" />
@@ -85,9 +126,15 @@ export default function Saved() {
                   <div className="uppercase text-xs tracking-[0.3em] text-emerald-400/80 mb-1">{item.key}</div>
                   <div className="font-serif text-2xl">"{item.name}"</div>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex gap-2 flex-wrap">
                   <button data-testid={`saved-play-${item.id}`} onClick={() => playProgression(item)} className="border border-white/15 hover:border-emerald-500/60 px-4 py-2 text-xs uppercase tracking-widest inline-flex items-center gap-2">
                     <Play size={12} weight="fill" /> Play
+                  </button>
+                  <button data-testid={`saved-midi-${item.id}`} onClick={() => downloadMidi(item)} className="border border-white/15 hover:border-emerald-500/60 px-4 py-2 text-xs uppercase tracking-widest inline-flex items-center gap-2">
+                    <DownloadSimple size={12} weight="bold" /> MIDI
+                  </button>
+                  <button data-testid={`saved-share-${item.id}`} onClick={() => shareItem(item)} className="border border-white/15 hover:border-emerald-500/60 px-4 py-2 text-xs uppercase tracking-widest inline-flex items-center gap-2">
+                    <Share size={12} weight="fill" /> Share
                   </button>
                   <button data-testid={`saved-delete-${item.id}`} onClick={() => remove(item.id)} className="border border-white/15 hover:border-red-500/60 hover:text-red-400 px-4 py-2 text-xs uppercase tracking-widest inline-flex items-center gap-2">
                     <Trash size={12} /> Delete

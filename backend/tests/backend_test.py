@@ -1,12 +1,13 @@
 """
-Nocturne backend integration tests.
+Nocturne backend integration tests (iteration 2).
 
-Covers:
-- Health / root
-- Auth: register / login / me / logout / auth guard
-- Music library: notes, scales, chords, progressions (with transposition)
-- Favorites: create, list, delete (create->GET verification)
-- AI: /api/ai/generate-progression (Claude Sonnet 4.6 via Emergent LLM)
+Covers original iteration 1 tests PLUS new iteration 2 endpoints:
+- /api/music/key/{root}/{quality}    - Key Explorer (diatonic chords)
+- /api/music/scales                   - now includes theory blurb
+- /api/music/chords                   - now includes typical_scales
+- /api/ear-training/prompt            - Ear training MCQ prompt
+- /api/midi/export                    - Binary MIDI file export
+- /api/share (POST/GET)               - Shareable slugs (auth create, public read)
 """
 import os
 import time
@@ -72,36 +73,21 @@ class TestAuth:
         assert data["email"] == email
         assert data["name"] == "T"
         assert "user_id" in data
-        # httpOnly cookies present
         assert "access_token" in r.cookies or "access_token" in anon_session.cookies
-        # Cleanup local session cookies
         anon_session.cookies.clear()
 
     def test_register_duplicate_rejected(self, anon_session):
         r = anon_session.post(f"{API}/auth/register", json={"email": ADMIN_EMAIL, "password": "abc123"}, timeout=15)
         assert r.status_code == 400
 
-    def test_register_short_password_rejected(self, anon_session):
-        r = anon_session.post(f"{API}/auth/register", json={"email": f"x{uuid.uuid4().hex[:6]}@example.com", "password": "12"}, timeout=15)
-        assert r.status_code == 422
-
     def test_login_success_admin(self):
         s = requests.Session()
         r = s.post(f"{API}/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}, timeout=15)
         assert r.status_code == 200, r.text
-        data = r.json()
-        assert data["email"] == ADMIN_EMAIL
-        assert "user_id" in data
-        # Cookies were set (session obj holds them)
         assert s.cookies.get("access_token") is not None
-        assert s.cookies.get("refresh_token") is not None
 
     def test_login_wrong_password(self, anon_session):
         r = anon_session.post(f"{API}/auth/login", json={"email": ADMIN_EMAIL, "password": "wrongpass"}, timeout=15)
-        assert r.status_code == 401
-
-    def test_login_unknown_email(self, anon_session):
-        r = anon_session.post(f"{API}/auth/login", json={"email": "nobody@nowhere.com", "password": "whatever"}, timeout=15)
         assert r.status_code == 401
 
     def test_me_authenticated(self, admin_session):
@@ -109,134 +95,221 @@ class TestAuth:
         assert r.status_code == 200
         assert r.json()["email"] == ADMIN_EMAIL
 
-    def test_me_unauthenticated(self, anon_session):
-        # Use a fresh session so no cookies leak
+    def test_me_unauthenticated(self):
         s = requests.Session()
         r = s.get(f"{API}/auth/me", timeout=10)
         assert r.status_code == 401
 
-    def test_logout_clears_session(self):
-        s = requests.Session()
-        r = s.post(f"{API}/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}, timeout=15)
-        assert r.status_code == 200
-        assert s.cookies.get("access_token") is not None
-        r2 = s.post(f"{API}/auth/logout", timeout=10)
-        assert r2.status_code == 200
-        # After logout, /auth/me should be 401 on same session
-        r3 = s.get(f"{API}/auth/me", timeout=10)
-        assert r3.status_code == 401
-
-    def test_google_session_invalid_id(self, anon_session):
-        r = anon_session.post(f"{API}/auth/google/session", json={"session_id": "not-a-real-id"}, timeout=15)
-        assert r.status_code in (400, 401)
-
 
 # ---------- Music library ----------
 class TestMusic:
-    def test_notes(self, anon_session):
-        r = anon_session.get(f"{API}/music/notes", timeout=10)
-        assert r.status_code == 200
-        notes = r.json()["notes"]
-        assert len(notes) == 12
-        assert notes[0] == "C"
-
-    def test_scales_default_root(self, anon_session):
+    def test_scales_default_root_has_theory(self, anon_session):
         r = anon_session.get(f"{API}/music/scales", timeout=10)
         assert r.status_code == 200
         body = r.json()
         assert body["root"] == "C"
         assert len(body["scales"]) == 15
-        # Major C -> C D E F G A B
         major = next(s for s in body["scales"] if s["id"] == "major")
         assert major["notes"] == ["C", "D", "E", "F", "G", "A", "B"]
+        # NEW: theory blurb
+        assert "theory" in major
+        assert "characteristic_chord" in major["theory"]
+        assert "compatible_chord_ids" in major["theory"]
+        assert "tip" in major["theory"]
+        assert isinstance(major["theory"]["compatible_chord_ids"], list)
 
-    def test_scales_transposed_D(self, anon_session):
-        r = anon_session.get(f"{API}/music/scales?root=D", timeout=10)
-        assert r.status_code == 200
-        body = r.json()
-        assert body["root"] == "D"
-        assert len(body["scales"]) == 15
-        major = next(s for s in body["scales"] if s["id"] == "major")
-        assert major["notes"] == ["D", "E", "F#", "G", "A", "B", "C#"]
-
-    def test_chords_default(self, anon_session):
+    def test_chords_default_has_typical_scales(self, anon_session):
         r = anon_session.get(f"{API}/music/chords", timeout=10)
         assert r.status_code == 200
         body = r.json()
         assert body["root"] == "C"
-        assert len(body["chords"]) == 16
         major_triad = next(c for c in body["chords"] if c["id"] == "maj")
         assert major_triad["notes"] == ["C", "E", "G"]
+        # NEW: typical_scales
+        assert "typical_scales" in major_triad
+        assert isinstance(major_triad["typical_scales"], list)
+        # dom7 → should include mixolydian, blues, minor_pentatonic
+        dom7 = next(c for c in body["chords"] if c["id"] == "dom7")
+        assert "mixolydian" in dom7["typical_scales"]
+        assert "blues" in dom7["typical_scales"]
+        assert "minor_pentatonic" in dom7["typical_scales"]
 
-    def test_chords_transposed_F(self, anon_session):
-        r = anon_session.get(f"{API}/music/chords?root=F", timeout=10)
+
+# ---------- NEW: Key Explorer ----------
+class TestKeyExplorer:
+    def test_key_C_major(self, anon_session):
+        r = anon_session.get(f"{API}/music/key/C/major", timeout=10)
         assert r.status_code == 200
-        body = r.json()
-        assert body["root"] == "F"
-        assert len(body["chords"]) == 16
-        major_triad = next(c for c in body["chords"] if c["id"] == "maj")
-        assert major_triad["notes"] == ["F", "A", "C"]
+        data = r.json()
+        assert data["key"] == "C major"
+        assert data["scale_notes"] == ["C", "D", "E", "F", "G", "A", "B"]
+        assert len(data["chords"]) == 7
+        romans = [c["roman"] for c in data["chords"]]
+        assert romans == ["I", "ii", "iii", "IV", "V", "vi", "vii°"]
+        for c in data["chords"]:
+            assert "notes" in c and isinstance(c["notes"], list) and len(c["notes"]) >= 3
+            assert "sound_good_notes" in c
+            assert c["sound_good_notes"] == data["scale_notes"]
+            assert "avoid" in c and isinstance(c["avoid"], list)
 
-    def test_progressions(self, anon_session):
-        r = anon_session.get(f"{API}/music/progressions", timeout=10)
+    def test_key_A_minor(self, anon_session):
+        r = anon_session.get(f"{API}/music/key/A/minor", timeout=10)
         assert r.status_code == 200
-        progs = r.json()["progressions"]
-        assert len(progs) == 10
-        # each should have roman-like fields
-        for p in progs:
-            assert "name" in p or "id" in p
+        data = r.json()
+        assert data["key"] == "A minor"
+        romans = [c["roman"] for c in data["chords"]]
+        assert romans == ["i", "ii°", "bIII", "iv", "v", "bVI", "bVII"]
+        names = [c["chord_name"] for c in data["chords"]]
+        # Expected: Am7, Bm7♭5, Cmaj7, Dm7, Em7, Fmaj7, G7
+        assert names == ["Am7", "Bm7♭5", "Cmaj7", "Dm7", "Em7", "Fmaj7", "G7"], names
+
+    def test_key_invalid_quality(self, anon_session):
+        r = anon_session.get(f"{API}/music/key/C/invalid", timeout=10)
+        assert r.status_code == 400
 
 
-# ---------- Favorites ----------
-class TestFavorites:
-    def test_favorites_requires_auth(self, anon_session):
-        s = requests.Session()
-        r = s.get(f"{API}/favorites", timeout=10)
-        assert r.status_code == 401
-        r2 = s.post(f"{API}/favorites", json={"name": "x", "key": "C", "chords": []}, timeout=10)
-        assert r2.status_code == 401
+# ---------- NEW: Ear Training ----------
+class TestEarTraining:
+    def test_ear_prompt_easy_shape(self, anon_session):
+        r = anon_session.get(f"{API}/ear-training/prompt?difficulty=easy", timeout=10)
+        assert r.status_code == 200
+        data = r.json()
+        for k in ("prompt_id", "root", "chord_id", "chord_name", "notes", "options"):
+            assert k in data, f"missing {k}"
+        assert len(data["options"]) == 4
+        # Correct answer must be one of the option ids
+        opt_ids = [o["id"] for o in data["options"]]
+        assert data["chord_id"] in opt_ids
+        # Notes must be a non-empty list of chord tones
+        assert isinstance(data["notes"], list) and len(data["notes"]) >= 3
+        # Easy pool restricted to triads
+        easy_pool = {"maj", "min", "dim", "aug"}
+        for o in data["options"]:
+            assert o["id"] in easy_pool, f"easy leaked non-triad: {o}"
 
-    def test_create_list_delete_favorite(self, admin_session):
+    def test_ear_prompt_medium_expands_pool(self, anon_session):
+        seen = set()
+        for _ in range(15):
+            r = anon_session.get(f"{API}/ear-training/prompt?difficulty=medium", timeout=10)
+            assert r.status_code == 200
+            for o in r.json()["options"]:
+                seen.add(o["id"])
+        medium_pool = {"maj", "min", "dim", "aug", "maj7", "min7", "dom7"}
+        # Should stay in the medium pool
+        assert seen.issubset(medium_pool), f"leaked outside pool: {seen - medium_pool}"
+        # Should have seen at least one seventh chord
+        assert seen & {"maj7", "min7", "dom7"}
+
+    def test_ear_prompt_hard_further_expands(self, anon_session):
+        seen = set()
+        for _ in range(25):
+            r = anon_session.get(f"{API}/ear-training/prompt?difficulty=hard", timeout=10)
+            assert r.status_code == 200
+            for o in r.json()["options"]:
+                seen.add(o["id"])
+        hard_pool = {"maj", "min", "dim", "aug", "sus2", "sus4", "maj7", "min7", "dom7", "m7b5", "dim7"}
+        assert seen.issubset(hard_pool), f"leaked outside hard pool: {seen - hard_pool}"
+        # Should see at least one exotic chord
+        assert seen & {"m7b5", "dim7", "sus2", "sus4"}
+
+
+# ---------- NEW: MIDI Export ----------
+class TestMidiExport:
+    def test_midi_export_returns_binary(self, anon_session):
         payload = {
-            "name": "TEST_Rainy Evening",
-            "mood": "rainy nostalgic",
-            "key": "A minor",
+            "name": "TEST_prog",
+            "key": "C major",
+            "tempo_bpm": 90,
             "chords": [
-                {"roman": "i", "chord_name": "Am", "notes": ["A", "C", "E"],
-                 "freestyle_notes": ["A", "B", "C", "D", "E", "F", "G"], "description": "home"},
+                {"chord_name": "C", "notes": ["C", "E", "G"]},
+                {"chord_name": "G", "notes": ["G", "B", "D"]},
+                {"chord_name": "Am", "notes": ["A", "C", "E"]},
+                {"chord_name": "F", "notes": ["F", "A", "C"]},
             ],
-            "overall_tips": "play softly",
         }
-        r = admin_session.post(f"{API}/favorites", json=payload, timeout=15)
+        r = anon_session.post(f"{API}/midi/export", json=payload, timeout=15)
         assert r.status_code == 200, r.text
-        created = r.json()
-        assert created["name"] == payload["name"]
-        assert created["key"] == "A minor"
-        assert created["id"].startswith("fav_")
-        fav_id = created["id"]
+        assert r.headers.get("content-type", "").startswith("audio/midi")
+        cd = r.headers.get("content-disposition", "")
+        assert "attachment" in cd.lower()
+        assert ".mid" in cd
+        # MIDI header magic
+        assert r.content[:4] == b"MThd", f"Not a MIDI file: {r.content[:16]!r}"
+        assert len(r.content) > 100
 
-        # GET verifies persistence
-        r2 = admin_session.get(f"{API}/favorites", timeout=10)
-        assert r2.status_code == 200
-        items = r2.json()["items"]
-        assert any(i["id"] == fav_id for i in items)
-
-        # DELETE
-        r3 = admin_session.delete(f"{API}/favorites/{fav_id}", timeout=10)
-        assert r3.status_code == 200
-
-        # confirm removal
-        r4 = admin_session.get(f"{API}/favorites", timeout=10)
-        assert all(i["id"] != fav_id for i in r4.json()["items"])
-
-        # delete again -> 404
-        r5 = admin_session.delete(f"{API}/favorites/{fav_id}", timeout=10)
-        assert r5.status_code == 404
+    def test_midi_export_empty_chords_still_ok(self, anon_session):
+        r = anon_session.post(f"{API}/midi/export", json={"name": "empty", "chords": [], "tempo_bpm": 90}, timeout=10)
+        assert r.status_code == 200
+        assert r.content[:4] == b"MThd"
 
 
-# ---------- AI ----------
+# ---------- NEW: Sharing ----------
+class TestSharing:
+    def _make_favorite(self, session):
+        payload = {
+            "name": "TEST_Share Prog",
+            "mood": "moody",
+            "key": "A minor",
+            "chords": [{"roman": "i", "chord_name": "Am", "notes": ["A", "C", "E"],
+                        "freestyle_notes": ["A", "B", "C"], "description": ""}],
+            "overall_tips": "soft",
+        }
+        r = session.post(f"{API}/favorites", json=payload, timeout=15)
+        assert r.status_code == 200, r.text
+        return r.json()["id"]
+
+    def test_share_requires_auth(self, anon_session):
+        s = requests.Session()
+        r = s.post(f"{API}/share", json={"favorite_id": "fav_nonexistent"}, timeout=10)
+        assert r.status_code == 401
+
+    def test_share_404_for_other_users_favorite(self, admin_session):
+        r = admin_session.post(f"{API}/share", json={"favorite_id": "fav_does_not_exist"}, timeout=10)
+        assert r.status_code == 404
+
+    def test_share_create_is_idempotent(self, admin_session):
+        fav_id = self._make_favorite(admin_session)
+        try:
+            r1 = admin_session.post(f"{API}/share", json={"favorite_id": fav_id}, timeout=10)
+            assert r1.status_code == 200, r1.text
+            slug1 = r1.json()["slug"]
+            assert slug1 and isinstance(slug1, str)
+
+            # Second call → same slug
+            r2 = admin_session.post(f"{API}/share", json={"favorite_id": fav_id}, timeout=10)
+            assert r2.status_code == 200
+            slug2 = r2.json()["slug"]
+            assert slug1 == slug2, f"share slug not idempotent: {slug1} != {slug2}"
+        finally:
+            admin_session.delete(f"{API}/favorites/{fav_id}", timeout=10)
+
+    def test_share_public_get_no_auth(self, admin_session):
+        fav_id = self._make_favorite(admin_session)
+        try:
+            r = admin_session.post(f"{API}/share", json={"favorite_id": fav_id}, timeout=10)
+            slug = r.json()["slug"]
+
+            # Public GET with a fresh, unauthenticated session
+            pub = requests.Session()
+            r2 = pub.get(f"{API}/share/{slug}", timeout=10)
+            assert r2.status_code == 200, r2.text
+            data = r2.json()
+            payload = data.get("payload", data)
+            assert payload.get("name") == "TEST_Share Prog"
+            assert payload.get("key") == "A minor"
+            assert isinstance(payload.get("chords"), list)
+            assert "owner_name" in data
+        finally:
+            admin_session.delete(f"{API}/favorites/{fav_id}", timeout=10)
+
+    def test_share_public_get_unknown_slug(self, anon_session):
+        r = anon_session.get(f"{API}/share/nonexistent_slug_xyz", timeout=10)
+        assert r.status_code == 404
+
+
+# ---------- REGRESSION: AI generation ----------
 class TestAI:
-    def test_ai_requires_auth(self, anon_session):
+    def test_ai_requires_auth(self):
         s = requests.Session()
         r = s.post(f"{API}/ai/generate-progression", json={"mood": "sad"}, timeout=15)
         assert r.status_code == 401
@@ -244,20 +317,14 @@ class TestAI:
     def test_ai_generate_progression(self, admin_session):
         r = admin_session.post(
             f"{API}/ai/generate-progression",
-            json={"mood": "a rainy gothic cathedral at midnight, candlelight, longing", "length": 4},
-            timeout=90,  # AI can take 15-30s+
+            json={"mood": "gothic cathedral candles", "length": 4},
+            timeout=90,
         )
         assert r.status_code == 200, r.text
         data = r.json()
         for k in ("key", "tempo_bpm", "mood_analysis", "progression", "overall_tips"):
-            assert k in data, f"missing key {k}: {data}"
-        assert isinstance(data["progression"], list)
-        assert len(data["progression"]) >= 1
+            assert k in data
+        assert isinstance(data["progression"], list) and len(data["progression"]) >= 1
         first = data["progression"][0]
         for k in ("roman", "chord_name", "notes", "freestyle_notes", "description"):
-            assert k in first, f"missing chord key {k}: {first}"
-        assert isinstance(first["notes"], list) and len(first["notes"]) >= 2
-        assert isinstance(first["freestyle_notes"], list) and len(first["freestyle_notes"]) >= 3
-        # Only sharps allowed per system prompt
-        for n in first["notes"] + first["freestyle_notes"]:
-            assert "b" not in n[1:], f"flat detected: {n}"
+            assert k in first

@@ -25,6 +25,7 @@ from auth_utils import (
 )
 from music_data import (
     SCALES, CHORDS, PROGRESSIONS, scale_notes, chord_notes, normalize_note, NOTES,
+    MODE_THEORY, CHORD_TYPICAL_SCALES, diatonic_in_key, note_to_midi,
 )
 
 # --- Clients ---
@@ -198,7 +199,8 @@ async def get_scales(root: str = "C"):
     return {
         "root": root,
         "scales": [
-            {**s, "notes": scale_notes(root, s["intervals"])}
+            {**s, "notes": scale_notes(root, s["intervals"]),
+             "theory": MODE_THEORY.get(s["id"], {})}
             for s in SCALES
         ],
     }
@@ -210,10 +212,18 @@ async def get_chords(root: str = "C"):
     return {
         "root": root,
         "chords": [
-            {**c, "notes": chord_notes(root, c["intervals"])}
+            {**c, "notes": chord_notes(root, c["intervals"]),
+             "typical_scales": CHORD_TYPICAL_SCALES.get(c["id"], [])}
             for c in CHORDS
         ],
     }
+
+
+@api.get("/music/key/{root}/{quality}")
+async def get_key(root: str, quality: str):
+    if quality not in ("major", "minor"):
+        raise HTTPException(status_code=400, detail="quality must be 'major' or 'minor'")
+    return diatonic_in_key(root, quality)
 
 
 @api.get("/music/progressions")
@@ -335,6 +345,163 @@ async def delete_favorite(fav_id: str, user: dict = Depends(current_user)):
     return {"ok": True}
 
 
+# --- MIDI Export ---
+class MidiExportIn(BaseModel):
+    name: str = "progression"
+    key: Optional[str] = None
+    chords: list  # list of {chord_name, notes}
+    tempo_bpm: int = 90
+
+
+@api.post("/midi/export")
+async def midi_export(payload: MidiExportIn):
+    """Generate a downloadable MIDI file from a chord progression.
+    Two tracks: bass root notes + block chords held for 1 bar each.
+    """
+    import mido
+    from fastapi.responses import Response
+
+    ticks_per_beat = 480
+    mid = mido.MidiFile(ticks_per_beat=ticks_per_beat)
+    tempo = mido.bpm2tempo(payload.tempo_bpm)
+
+    # Chord track
+    ct = mido.MidiTrack()
+    ct.append(mido.MetaMessage("set_tempo", tempo=tempo, time=0))
+    ct.append(mido.MetaMessage("track_name", name=(payload.name or "chords")[:60], time=0))
+
+    # Bass track
+    bt = mido.MidiTrack()
+    bt.append(mido.MetaMessage("track_name", name="bass", time=0))
+
+    bar_ticks = ticks_per_beat * 4  # 4/4
+
+    for c in payload.chords:
+        notes = c.get("notes") or []
+        if not notes:
+            continue
+        # Chord voicing in octave 4
+        chord_midi = []
+        last_idx = -1
+        oct = 4
+        for n in notes:
+            n_norm = normalize_note(n)
+            if n_norm not in NOTES:
+                continue
+            idx = NOTES.index(n_norm)
+            if idx <= last_idx:
+                oct += 1
+            chord_midi.append(note_to_midi(n_norm, oct))
+            last_idx = idx
+
+        # Bass = root two octaves below
+        bass_midi = note_to_midi(notes[0], 2)
+
+        # Chord: all on at 0, all off after bar
+        for i, m in enumerate(chord_midi):
+            ct.append(mido.Message("note_on", note=m, velocity=72, time=0))
+        for i, m in enumerate(chord_midi):
+            ct.append(mido.Message("note_off", note=m, velocity=0, time=bar_ticks if i == 0 else 0))
+
+        bt.append(mido.Message("note_on", note=bass_midi, velocity=90, time=0))
+        bt.append(mido.Message("note_off", note=bass_midi, velocity=0, time=bar_ticks))
+
+    mid.tracks.append(ct)
+    mid.tracks.append(bt)
+
+    from io import BytesIO
+    buf = BytesIO()
+    mid.save(file=buf)
+    filename = re.sub(r"[^A-Za-z0-9_-]+", "_", payload.name or "progression").strip("_")[:40] or "progression"
+    return Response(
+        content=buf.getvalue(),
+        media_type="audio/midi",
+        headers={"Content-Disposition": f'attachment; filename="{filename}.mid"'},
+    )
+
+
+# --- Sharing ---
+class ShareCreateIn(BaseModel):
+    favorite_id: str
+
+
+@api.post("/share")
+async def create_share(payload: ShareCreateIn, user: dict = Depends(current_user)):
+    fav = await db.saved_progressions.find_one(
+        {"id": payload.favorite_id, "user_id": user["user_id"]}, {"_id": 0}
+    )
+    if not fav:
+        raise HTTPException(status_code=404, detail="Progression not found")
+    # Reuse existing share slug if any
+    existing = await db.shares.find_one({"favorite_id": fav["id"]}, {"_id": 0})
+    if existing:
+        return {"slug": existing["slug"]}
+    slug = uuid.uuid4().hex[:10]
+    await db.shares.insert_one({
+        "slug": slug,
+        "favorite_id": fav["id"],
+        "owner_id": user["user_id"],
+        "owner_name": user.get("name") or user.get("email"),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "payload": {
+            "name": fav.get("name"),
+            "mood": fav.get("mood"),
+            "key": fav.get("key"),
+            "chords": fav.get("chords"),
+            "overall_tips": fav.get("overall_tips"),
+        },
+    })
+    return {"slug": slug}
+
+
+@api.get("/share/{slug}")
+async def get_share(slug: str):
+    doc = await db.shares.find_one({"slug": slug}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Not found")
+    return doc
+
+
+# --- Ear Training ---
+import random as _rand
+
+
+@api.get("/ear-training/prompt")
+async def ear_training_prompt(difficulty: str = "easy"):
+    """Return a random chord challenge with 4 answer options."""
+    if difficulty == "hard":
+        pool = ["maj","min","dim","aug","sus2","sus4","maj7","min7","dom7","m7b5","dim7"]
+    elif difficulty == "medium":
+        pool = ["maj","min","dim","aug","maj7","min7","dom7"]
+    else:
+        pool = ["maj","min","dim","aug"]
+
+    answer_id = _rand.choice(pool)
+    answer_chord = next(c for c in CHORDS if c["id"] == answer_id)
+    root = _rand.choice(["C","D","E","F","G","A","B"])
+    tones = chord_notes(root, answer_chord["intervals"])
+
+    # 3 distractors of the same kind pool
+    distractor_ids = [c for c in pool if c != answer_id]
+    _rand.shuffle(distractor_ids)
+    distractors = distractor_ids[:3]
+    options = [answer_id] + distractors
+    _rand.shuffle(options)
+
+    def format_opt(cid):
+        c = next(x for x in CHORDS if x["id"] == cid)
+        return {"id": cid, "label": f"{c['name']}"}
+
+    return {
+        "prompt_id": uuid.uuid4().hex[:8],
+        "root": root,
+        "chord_id": answer_id,
+        "chord_name": f"{root}{answer_chord.get('symbol','')}",
+        "notes": tones,
+        "options": [format_opt(o) for o in options],
+    }
+
+
 # --- Startup: indexes + admin seed ---
 @app.on_event("startup")
 async def startup():
@@ -342,6 +509,8 @@ async def startup():
     await db.users.create_index("user_id", unique=True)
     await db.user_sessions.create_index("session_token", unique=True)
     await db.saved_progressions.create_index([("user_id", 1), ("created_at", -1)])
+    await db.shares.create_index("slug", unique=True)
+    await db.shares.create_index("favorite_id")
 
     # Seed admin
     admin_email = os.environ.get("ADMIN_EMAIL", "admin@nocturne.app").lower()

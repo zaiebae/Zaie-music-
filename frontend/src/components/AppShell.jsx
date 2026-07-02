@@ -5,9 +5,11 @@ import { SignOut, User as UserIcon, MusicNotes } from "@phosphor-icons/react";
 
 const navItems = [
   { to: "/generate", label: "Generate", testId: "nav-generate" },
+  { to: "/key", label: "Key", testId: "nav-key" },
   { to: "/scales", label: "Scales", testId: "nav-scales" },
   { to: "/chords", label: "Chords", testId: "nav-chords" },
   { to: "/progressions", label: "Progressions", testId: "nav-progressions" },
+  { to: "/ear-training", label: "Ear", testId: "nav-ear" },
   { to: "/saved", label: "Saved", testId: "nav-saved" },
 ];
 

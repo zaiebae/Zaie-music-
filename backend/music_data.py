@@ -73,3 +73,109 @@ def scale_notes(root: str, intervals):
 
 def chord_notes(root: str, intervals):
     return [transpose(root, i) for i in intervals]
+
+
+# --- Modal / theory reference ---
+MODE_THEORY = {
+    "major":            {"characteristic_chord": "Imaj7", "compatible_chord_ids": ["maj","maj7","add9","sus2","sus4","maj9"], "tip": "The parent scale of Western music. Every diatonic chord fits."},
+    "natural_minor":    {"characteristic_chord": "i", "compatible_chord_ids": ["min","min7","min9","sus2","sus4","min_maj7"], "tip": "Home base for sadness and darkness. The bVII gives it a modal, folk feel."},
+    "harmonic_minor":   {"characteristic_chord": "V7", "compatible_chord_ids": ["min","min_maj7","dim7","dom7","aug"], "tip": "The raised 7 creates a strong dominant V7 → i pull. Great for cinematic, tense sections."},
+    "melodic_minor":    {"characteristic_chord": "im6", "compatible_chord_ids": ["min","min_maj7","maj7","dom7"], "tip": "Modern jazz vocabulary lives here — Lydian dominant and Altered are its modes."},
+    "dorian":           {"characteristic_chord": "IV", "compatible_chord_ids": ["min","min7","dom7","maj7"], "tip": "Minor with a raised 6th — the bright IV chord (major) is the tell. Miles Davis' 'So What'."},
+    "phrygian":         {"characteristic_chord": "bII", "compatible_chord_ids": ["min","min7","dom7"], "tip": "Flamenco / metal darkness. The bII major chord is the dead giveaway."},
+    "lydian":           {"characteristic_chord": "II", "compatible_chord_ids": ["maj7","maj9","add9"], "tip": "Major with a #4 — floating and cinematic. The II chord (major) is characteristic."},
+    "mixolydian":       {"characteristic_chord": "bVII", "compatible_chord_ids": ["dom7","maj","add9"], "tip": "Rock and blues. Dominant 7 tonic and the bVII cadence — think 'Sweet Home Alabama'."},
+    "locrian":          {"characteristic_chord": "i°", "compatible_chord_ids": ["dim","m7b5","dim7"], "tip": "The dark mode nobody plays as a tonic — but perfect for tension over a m7b5 chord."},
+    "major_pentatonic": {"characteristic_chord": "I", "compatible_chord_ids": ["maj","add9","sus2"], "tip": "Impossible to sound wrong. Bright and open."},
+    "minor_pentatonic": {"characteristic_chord": "i", "compatible_chord_ids": ["min","min7","dom7"], "tip": "The blues/rock lead scale. Bend the b5 for extra blues."},
+    "blues":            {"characteristic_chord": "I7", "compatible_chord_ids": ["dom7","min7"], "tip": "Pentatonic + the blue note (b5). Play it over any dominant 7 or 12-bar."},
+    "chromatic":        {"characteristic_chord": "any", "compatible_chord_ids": [], "tip": "All 12 notes. Use as passing tones, not as a home base."},
+    "whole_tone":       {"characteristic_chord": "aug", "compatible_chord_ids": ["aug","dom7"], "tip": "Symmetric and unresolved — Debussy's dream. Sits perfectly on augmented and altered dominant chords."},
+    "diminished":       {"characteristic_chord": "dim7", "compatible_chord_ids": ["dim7","dom7"], "tip": "Symmetric alternating whole/half steps. Sits on dim7 and altered dominant chords."},
+}
+
+CHORD_TYPICAL_SCALES = {
+    "maj":       ["major", "lydian", "major_pentatonic"],
+    "min":       ["natural_minor", "dorian", "phrygian", "minor_pentatonic"],
+    "dim":       ["locrian", "diminished"],
+    "aug":       ["whole_tone", "melodic_minor"],
+    "sus2":      ["major", "mixolydian"],
+    "sus4":      ["major", "mixolydian"],
+    "maj7":      ["major", "lydian"],
+    "min7":      ["dorian", "natural_minor"],
+    "dom7":      ["mixolydian", "blues", "minor_pentatonic"],
+    "m7b5":      ["locrian", "diminished"],
+    "dim7":      ["diminished"],
+    "min_maj7":  ["harmonic_minor", "melodic_minor"],
+    "add9":      ["major", "lydian"],
+    "maj9":      ["major", "lydian"],
+    "min9":      ["dorian"],
+    "dom9":      ["mixolydian", "blues"],
+}
+
+# Diatonic templates (chord type per scale degree + roman numeral)
+DIATONIC_MAJOR = [
+    ("I", "maj7"), ("ii", "min7"), ("iii", "min7"), ("IV", "maj7"),
+    ("V", "dom7"), ("vi", "min7"), ("vii°", "m7b5"),
+]
+DIATONIC_MINOR = [  # natural minor
+    ("i", "min7"), ("ii°", "m7b5"), ("bIII", "maj7"), ("iv", "min7"),
+    ("v", "min7"), ("bVI", "maj7"), ("bVII", "dom7"),
+]
+
+CHORD_SYMBOL = {
+    "maj": "", "min": "m", "dim": "°", "aug": "+", "sus2": "sus2", "sus4": "sus4",
+    "maj7": "maj7", "min7": "m7", "dom7": "7", "m7b5": "m7♭5", "dim7": "°7",
+    "min_maj7": "mMaj7", "add9": "add9", "maj9": "maj9", "min9": "m9", "dom9": "9",
+}
+
+CHORD_INTERVALS = {c["id"]: c["intervals"] for c in CHORDS}
+
+
+def diatonic_in_key(root: str, quality: str = "major"):
+    """Return the 7 diatonic chords in a key with chord tones + scale-fit notes."""
+    root = normalize_note(root)
+    template = DIATONIC_MAJOR if quality == "major" else DIATONIC_MINOR
+    scale = next(s for s in SCALES if s["id"] == ("major" if quality == "major" else "natural_minor"))
+    parent_scale_notes = scale_notes(root, scale["intervals"])
+    chords_out = []
+    for i, (roman, chord_id) in enumerate(template):
+        chord_root = parent_scale_notes[i]
+        intervals = CHORD_INTERVALS[chord_id]
+        tones = chord_notes(chord_root, intervals)
+        chords_out.append({
+            "roman": roman,
+            "chord_id": chord_id,
+            "chord_name": f"{chord_root}{CHORD_SYMBOL[chord_id]}",
+            "root": chord_root,
+            "notes": tones,
+            "sound_good_notes": parent_scale_notes,
+            "avoid": _avoid_notes(chord_id, tones, parent_scale_notes),
+        })
+    return {
+        "key": f"{root} {'major' if quality == 'major' else 'minor'}",
+        "root": root,
+        "quality": quality,
+        "scale_notes": parent_scale_notes,
+        "chords": chords_out,
+    }
+
+
+def _avoid_notes(chord_id: str, tones, scale_notes_list):
+    """Very light 'avoid note' heuristic: minor 9th above a chord tone."""
+    avoid = []
+    for n in scale_notes_list:
+        if n in tones:
+            continue
+        for t in tones:
+            # semitone above chord tone that isn't itself a chord tone
+            if (NOTES.index(n) - NOTES.index(t)) % 12 == 1:
+                avoid.append(n)
+                break
+    return avoid
+
+
+# MIDI helpers
+def note_to_midi(note: str, octave: int) -> int:
+    return (octave + 1) * 12 + NOTES.index(normalize_note(note))
+

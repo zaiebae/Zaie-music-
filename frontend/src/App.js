@@ -12,6 +12,9 @@ import Scales from "@/pages/Scales";
 import Chords from "@/pages/Chords";
 import Progressions from "@/pages/Progressions";
 import Saved from "@/pages/Saved";
+import KeyExplorer from "@/pages/KeyExplorer";
+import EarTraining from "@/pages/EarTraining";
+import SharedProgression from "@/pages/SharedProgression";
 
 function AppRouter() {
   const location = useLocation();
@@ -24,10 +27,13 @@ function AppRouter() {
       <Route path="/" element={<Landing />} />
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
+      <Route path="/p/:slug" element={<SharedProgression />} />
       <Route path="/generate" element={<ProtectedRoute><Generate /></ProtectedRoute>} />
       <Route path="/scales" element={<ProtectedRoute><Scales /></ProtectedRoute>} />
       <Route path="/chords" element={<ProtectedRoute><Chords /></ProtectedRoute>} />
       <Route path="/progressions" element={<ProtectedRoute><Progressions /></ProtectedRoute>} />
+      <Route path="/key" element={<ProtectedRoute><KeyExplorer /></ProtectedRoute>} />
+      <Route path="/ear-training" element={<ProtectedRoute><EarTraining /></ProtectedRoute>} />
       <Route path="/saved" element={<ProtectedRoute><Saved /></ProtectedRoute>} />
       <Route path="*" element={<Landing />} />
     </Routes>

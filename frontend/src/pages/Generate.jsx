@@ -3,10 +3,11 @@ import { motion, AnimatePresence } from "framer-motion";
 import { api } from "@/lib/api";
 import AppShell from "@/components/AppShell";
 import Piano from "@/components/Piano";
-import { Sparkle, FloppyDisk, Play, Pause, MusicNote } from "@phosphor-icons/react";
+import { Sparkle, FloppyDisk, Play, MusicNote, DownloadSimple } from "@phosphor-icons/react";
 import { playChord, playArpeggio } from "@/lib/audio";
 import { toast, Toaster } from "sonner";
 import { formatApiError } from "@/lib/music";
+import { API_BASE } from "@/lib/api";
 
 const MOOD_SUGGESTIONS = [
   "A vampire waltzing alone in a moonlit cathedral",
@@ -103,6 +104,36 @@ export default function Generate() {
     }
   };
 
+  const downloadMidi = async () => {
+    if (!result) return;
+    try {
+      const res = await fetch(`${API_BASE}/midi/export`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          name: mood.slice(0, 40) || "nocturne-progression",
+          key: result.key,
+          chords: result.progression,
+          tempo_bpm: result.tempo_bpm || 90,
+        }),
+      });
+      if (!res.ok) throw new Error("MIDI export failed");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${(mood.slice(0, 30) || "nocturne").replace(/[^A-Za-z0-9_-]+/g, "_")}.mid`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success("MIDI downloaded");
+    } catch (e) {
+      toast.error("Could not export MIDI");
+    }
+  };
+
   const activeChord = result?.progression?.[activeChordIdx];
 
   return (
@@ -187,6 +218,9 @@ export default function Generate() {
               <div className="flex items-center gap-2">
                 <button data-testid="play-full-btn" onClick={playFull} className="border border-white/10 hover:border-emerald-500/60 px-4 py-3 text-xs uppercase tracking-widest inline-flex items-center gap-2 transition-colors">
                   <Play size={14} weight="fill" /> Play all
+                </button>
+                <button data-testid="download-midi-btn" onClick={downloadMidi} className="border border-white/10 hover:border-emerald-500/60 px-4 py-3 text-xs uppercase tracking-widest inline-flex items-center gap-2 transition-colors">
+                  <DownloadSimple size={14} weight="bold" /> MIDI
                 </button>
                 <button data-testid="save-progression-btn" onClick={save} className={`border ${savedId ? "border-emerald-500 text-emerald-400" : "border-white/10 hover:border-emerald-500/60"} px-4 py-3 text-xs uppercase tracking-widest inline-flex items-center gap-2 transition-colors`}>
                   <FloppyDisk size={14} weight={savedId ? "fill" : "regular"} /> {savedId ? "Saved" : "Save"}
