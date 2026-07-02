@@ -132,6 +132,77 @@ CHORD_SYMBOL = {
 CHORD_INTERVALS = {c["id"]: c["intervals"] for c in CHORDS}
 
 
+# --- Roman numeral → chord name resolver (for iconic progressions) ---
+MAJOR_SCALE_STEPS = [0, 2, 4, 5, 7, 9, 11]
+MINOR_SCALE_STEPS = [0, 2, 3, 5, 7, 8, 10]
+ROMAN_MAP = {"I": 1, "II": 2, "III": 3, "IV": 4, "V": 5, "VI": 6, "VII": 7}
+
+
+def _parse_key(key: str):
+    key = key.strip()
+    if key.endswith("m"):
+        return normalize_note(key[:-1]), "minor"
+    return normalize_note(key), "major"
+
+
+def roman_to_chord(roman: str, key: str) -> str:
+    """Expand a roman numeral like 'V7', 'ii7', 'bVII', 'vii°' against a key like 'C' or 'Am'."""
+    tonic, mode = _parse_key(key)
+    scale = MAJOR_SCALE_STEPS if mode == "major" else MINOR_SCALE_STEPS
+
+    r = roman
+    accidental = 0
+    if r.startswith("b"):
+        accidental = -1
+        r = r[1:]
+    elif r.startswith("#"):
+        accidental = 1
+        r = r[1:]
+
+    # Grab roman digits (I..VII or i..vii)
+    digit = ""
+    for c in r:
+        if c.upper() in "IV":
+            digit += c
+        else:
+            break
+    if not digit:
+        return roman  # can't parse
+    r = r[len(digit):]
+    is_lower = digit[0].islower()
+    degree = ROMAN_MAP.get(digit.upper())
+    if not degree:
+        return roman
+
+    semitones = scale[degree - 1] + accidental
+    root = transpose(tonic, semitones)
+    suffix = r.strip()
+
+    # Explicit qualities from the suffix
+    if suffix == "°":
+        return f"{root}°"
+    if suffix in ("°7", "dim7"):
+        return f"{root}°7"
+    if suffix == "maj7":
+        return f"{root}maj7"
+    if suffix in ("m7♭5", "m7b5"):
+        return f"{root}m7♭5"
+    if suffix == "m7":
+        return f"{root}m7"
+    if suffix == "7":
+        # Case-sensitive: uppercase = dominant 7, lowercase = minor 7 (rare notation)
+        return f"{root}m7" if is_lower else f"{root}7"
+    if suffix == "+":
+        return f"{root}+"
+
+    # Fall back on case
+    return f"{root}m" if is_lower else root
+
+
+def expand_progression(roman_list, key: str):
+    return [{"roman": r, "chord_name": roman_to_chord(r, key)} for r in roman_list]
+
+
 def diatonic_in_key(root: str, quality: str = "major"):
     """Return the 7 diatonic chords in a key with chord tones + scale-fit notes."""
     root = normalize_note(root)

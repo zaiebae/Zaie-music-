@@ -26,6 +26,7 @@ from auth_utils import (
 from music_data import (
     SCALES, CHORDS, PROGRESSIONS, scale_notes, chord_notes, normalize_note, NOTES,
     MODE_THEORY, CHORD_TYPICAL_SCALES, diatonic_in_key, note_to_midi,
+    expand_progression,
 )
 
 # --- Clients ---
@@ -228,7 +229,13 @@ async def get_key(root: str, quality: str):
 
 @api.get("/music/progressions")
 async def get_progressions():
-    return {"progressions": PROGRESSIONS}
+    items = []
+    for p in PROGRESSIONS:
+        items.append({
+            **p,
+            "chords": expand_progression(p["roman"], p["key"]),
+        })
+    return {"progressions": items}
 
 
 # --- AI Chord Progression Generator ---
