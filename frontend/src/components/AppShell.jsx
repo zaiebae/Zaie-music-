@@ -6,6 +6,7 @@ import { SignOut, User as UserIcon, MusicNotes, Waveform } from "@phosphor-icons
 
 const navItems = [
   { to: "/generate", label: "Generate", testId: "nav-generate" },
+  { to: "/analyze", label: "Analyze", testId: "nav-analyze" },
   { to: "/key", label: "Key", testId: "nav-key" },
   { to: "/scales", label: "Scales", testId: "nav-scales" },
   { to: "/chords", label: "Chords", testId: "nav-chords" },

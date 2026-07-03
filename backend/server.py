@@ -29,6 +29,7 @@ from music_data import (
     MODE_THEORY, CHORD_TYPICAL_SCALES, diatonic_in_key, note_to_midi,
     expand_progression,
 )
+from audio_analysis import analyze_audio
 
 # --- Clients ---
 mongo_url = os.environ["MONGO_URL"]
@@ -522,8 +523,63 @@ async def get_share(slug: str):
     return doc
 
 
-# --- Ear Training ---
 import random as _rand
+
+
+# --- Audio → Chord Analysis ---
+MAX_UPLOAD_MB = 30
+ALLOWED_AUDIO_EXT = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac", ".aiff"}
+
+
+@api.post("/analyze/audio")
+async def analyze_audio_endpoint(request: Request, user: dict = Depends(current_user)):
+    """Accept a multipart audio upload; return detected key, tempo and chord timeline."""
+    from fastapi import UploadFile, File  # local import to keep top clean
+    import tempfile
+    import os as _os
+
+    form = await request.form()
+    upload = form.get("file")
+    if upload is None or not hasattr(upload, "filename"):
+        raise HTTPException(status_code=400, detail="No file uploaded")
+
+    filename = upload.filename or "audio"
+    ext = _os.path.splitext(filename)[1].lower()
+    if ext not in ALLOWED_AUDIO_EXT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported format. Try one of: {', '.join(sorted(ALLOWED_AUDIO_EXT))}",
+        )
+
+    # Save to a tmp file so librosa can read it
+    tmp = tempfile.NamedTemporaryFile(suffix=ext, delete=False)
+    try:
+        total = 0
+        while True:
+            chunk = await upload.read(1024 * 256)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_UPLOAD_MB * 1024 * 1024:
+                raise HTTPException(status_code=413, detail=f"File too large (max {MAX_UPLOAD_MB} MB)")
+            tmp.write(chunk)
+        tmp.close()
+
+        # Blocking DSP work — run in thread pool so we don't block the event loop
+        import asyncio
+        try:
+            result = await asyncio.to_thread(analyze_audio, tmp.name)
+        except Exception as e:
+            logger.exception("Audio analysis failed")
+            raise HTTPException(status_code=422, detail=f"Could not analyze this audio: {e}")
+
+        result["filename"] = filename
+        return result
+    finally:
+        try:
+            _os.unlink(tmp.name)
+        except OSError:
+            pass
 
 
 @api.get("/ear-training/prompt")

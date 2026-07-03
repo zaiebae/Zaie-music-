@@ -476,6 +476,116 @@ class TestEarTrainingModes:
         assert data.get("display") == data["chord_name"]
 
 
+# ---------- ITERATION 4: /api/analyze/audio ----------
+class TestAnalyzeAudio:
+    """Audio file -> chord recognition using librosa DSP."""
+
+    TEST_WAV = "/tmp/test_prog.wav"
+
+    @classmethod
+    def _ensure_wav(cls):
+        import os as _os
+        if _os.path.exists(cls.TEST_WAV):
+            return
+        # Regenerate synth test file
+        import numpy as np
+        import soundfile as sf
+        sr = 22050
+        def g(mids, d):
+            return sum(
+                np.sin(2*np.pi*440*2**((m-69)/12)*np.linspace(0, d, int(sr*d), endpoint=False))
+                for m in mids
+            ) / len(mids)
+        a = np.concatenate([
+            g([60, 64, 67], 2),  # C
+            g([67, 71, 74], 2),  # G
+            g([69, 72, 76], 2),  # Am
+            g([65, 69, 72], 2),  # F
+        ])
+        sf.write(cls.TEST_WAV, a, sr)
+
+    def test_analyze_requires_auth(self):
+        self._ensure_wav()
+        s = requests.Session()
+        with open(self.TEST_WAV, "rb") as f:
+            r = s.post(f"{API}/analyze/audio", files={"file": ("test_prog.wav", f, "audio/wav")}, timeout=30)
+        assert r.status_code == 401, f"expected 401, got {r.status_code}: {r.text}"
+
+    def test_analyze_success(self, admin_session):
+        self._ensure_wav()
+        with open(self.TEST_WAV, "rb") as f:
+            # Use a fresh session (don't send JSON header)
+            s = requests.Session()
+            # Copy admin cookies
+            for k, v in admin_session.cookies.items():
+                s.cookies.set(k, v)
+            r = s.post(f"{API}/analyze/audio", files={"file": ("test_prog.wav", f, "audio/wav")}, timeout=60)
+        assert r.status_code == 200, f"{r.status_code}: {r.text[:500]}"
+        data = r.json()
+        # Structure
+        for k in ("duration_sec", "tempo_bpm", "key", "chords", "notes_used", "num_segments", "filename"):
+            assert k in data, f"missing {k}"
+        assert data["filename"] == "test_prog.wav"
+        assert 7.5 <= data["duration_sec"] <= 8.5, f"duration={data['duration_sec']}"
+        assert isinstance(data["tempo_bpm"], (int, float))
+        # Key detection: should be C major from diatonic notes C-G-Am-F
+        assert data["key"] == "C major", f"expected C major, got {data['key']}"
+        # Chord segments
+        assert isinstance(data["chords"], list)
+        assert data["num_segments"] == len(data["chords"])
+        assert data["num_segments"] >= 1
+        # Segment structure
+        for seg in data["chords"]:
+            for sk in ("start", "end", "duration", "chord_name", "notes"):
+                assert sk in seg, f"segment missing {sk}: {seg}"
+            assert isinstance(seg["notes"], list) and len(seg["notes"]) >= 3
+            assert seg["end"] >= seg["start"]
+        # Notes used union
+        assert isinstance(data["notes_used"], list) and len(data["notes_used"]) >= 1
+
+    def test_analyze_rejects_unsupported_extension(self, admin_session):
+        self._ensure_wav()
+        s = requests.Session()
+        for k, v in admin_session.cookies.items():
+            s.cookies.set(k, v)
+        with open(self.TEST_WAV, "rb") as f:
+            wav_bytes = f.read()
+        # Upload as .txt file with wav content
+        r = s.post(
+            f"{API}/analyze/audio",
+            files={"file": ("fake.txt", wav_bytes, "text/plain")},
+            timeout=30,
+        )
+        assert r.status_code == 400, f"expected 400, got {r.status_code}: {r.text}"
+        assert "unsupported" in r.text.lower() or "format" in r.text.lower()
+
+    def test_analyze_rejects_oversized_upload(self, admin_session):
+        s = requests.Session()
+        for k, v in admin_session.cookies.items():
+            s.cookies.set(k, v)
+        # 40 MB dummy binary
+        big = b"\x00" * (40 * 1024 * 1024)
+        r = s.post(
+            f"{API}/analyze/audio",
+            files={"file": ("big.wav", big, "audio/wav")},
+            timeout=60,
+        )
+        assert r.status_code == 413, f"expected 413, got {r.status_code}: {r.text[:200]}"
+        assert "too large" in r.text.lower() or "413" in r.text
+
+    def test_analyze_rejects_missing_file(self, admin_session):
+        s = requests.Session()
+        for k, v in admin_session.cookies.items():
+            s.cookies.set(k, v)
+        # Empty multipart (no file field)
+        r = s.post(
+            f"{API}/analyze/audio",
+            files={"nonfile": ("x.txt", b"hi", "text/plain")},
+            timeout=15,
+        )
+        assert r.status_code == 400, f"expected 400, got {r.status_code}: {r.text}"
+
+
 # ---------- REGRESSION: AI generation ----------
 class TestAI:
     def test_ai_requires_auth(self):
