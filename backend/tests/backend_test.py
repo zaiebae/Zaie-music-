@@ -586,6 +586,72 @@ class TestAnalyzeAudio:
         assert r.status_code == 400, f"expected 400, got {r.status_code}: {r.text}"
 
 
+# ---------- ITERATION 5: /api/analyze/refine (hybrid DSP + LLM) ----------
+class TestAnalyzeRefine:
+    """POST /api/analyze/refine — sends noisy DSP chord skeleton to Claude Sonnet 4.6,
+    returns a refined diatonic progression + roman numerals + freestyle notes + refinement_notes."""
+
+    NOISY_PAYLOAD = {
+        "key": "C major",
+        "tempo_bpm": 120,
+        "duration_sec": 8,
+        "chords": [
+            {"start": 0, "end": 2, "chord_name": "C"},
+            {"start": 2, "end": 4, "chord_name": "D#m"},
+            {"start": 4, "end": 6, "chord_name": "A#m"},
+            {"start": 6, "end": 8, "chord_name": "Dm"},
+        ],
+    }
+
+    # C major diatonic root notes (natural). We check that the refined roots are natural
+    # notes from C major (or at least NOT the noisy D#/A# outliers).
+    C_MAJOR_DIATONIC_ROOTS = {"C", "D", "E", "F", "G", "A", "B"}
+
+    def test_refine_requires_auth(self):
+        s = requests.Session()
+        s.headers.update({"Content-Type": "application/json"})
+        r = s.post(f"{API}/analyze/refine", json=self.NOISY_PAYLOAD, timeout=15)
+        assert r.status_code == 401, f"expected 401, got {r.status_code}: {r.text[:200]}"
+
+    def test_refine_rejects_empty_chords(self, admin_session):
+        payload = {"key": "C major", "tempo_bpm": 120, "duration_sec": 8, "chords": []}
+        r = admin_session.post(f"{API}/analyze/refine", json=payload, timeout=15)
+        assert r.status_code == 400, f"expected 400, got {r.status_code}: {r.text[:200]}"
+
+    def test_refine_happy_path_diatonic(self, admin_session):
+        r = admin_session.post(f"{API}/analyze/refine", json=self.NOISY_PAYLOAD, timeout=90)
+        assert r.status_code == 200, f"{r.status_code}: {r.text[:500]}"
+        data = r.json()
+        # Structure
+        for k in ("key", "tempo_bpm", "progression", "refinement_notes"):
+            assert k in data, f"missing {k}"
+        assert isinstance(data["progression"], list) and len(data["progression"]) >= 1
+        # confidence is optional but recommended
+        # Each chord: roman, chord_name, notes, freestyle_notes, start, end
+        for i, chord in enumerate(data["progression"]):
+            for sk in ("roman", "chord_name", "notes", "freestyle_notes", "start", "end"):
+                assert sk in chord, f"progression[{i}] missing {sk}: {chord}"
+            assert isinstance(chord["notes"], list) and len(chord["notes"]) >= 3
+            assert isinstance(chord["freestyle_notes"], list) and len(chord["freestyle_notes"]) >= 3
+        # KEY CHECK: refined chord names should be diatonic to C major (no D#m, no A#m)
+        # We check root notes belong to natural-note set. A refined chord like "Dm", "G7",
+        # "Am", "F", "C", "Em", "Bdim" all pass. But "D#m", "A#m" would fail.
+        for chord in data["progression"]:
+            name = chord["chord_name"]
+            # Extract root (first 1-2 chars — first char always, second if #/b)
+            root = name[0]
+            if len(name) > 1 and name[1] in ("#", "b", "♭", "♯"):
+                root = name[:2]
+            # Root must be natural (single-letter) — no sharps/flats allowed in C major diatonic
+            assert root in self.C_MAJOR_DIATONIC_ROOTS, (
+                f"chord '{name}' is not diatonic to C major (root={root!r}). "
+                f"Full progression: {[c['chord_name'] for c in data['progression']]}"
+            )
+        # refinement_notes must be a non-empty string
+        assert isinstance(data["refinement_notes"], str) and len(data["refinement_notes"]) > 10, \
+            f"refinement_notes should explain what changed: {data.get('refinement_notes')!r}"
+
+
 # ---------- REGRESSION: AI generation ----------
 class TestAI:
     def test_ai_requires_auth(self):

@@ -582,6 +582,106 @@ async def analyze_audio_endpoint(request: Request, user: dict = Depends(current_
             pass
 
 
+# --- Hybrid DSP + LLM chord refinement ---
+class RefineIn(BaseModel):
+    key: str
+    tempo_bpm: float
+    duration_sec: Optional[float] = None
+    chords: list  # raw analyzer segments: [{start,end,duration,chord_name,notes}, ...]
+
+
+REFINE_SYSTEM_PROMPT = """You are Nocturne, an expert pianist and music theorist.
+
+A DSP chord recognizer has produced a NOISY chord skeleton from an audio file — with a
+detected key and tempo. Your job is to REFINE this skeleton into a musically coherent,
+gigging-pianist-ready progression.
+
+Rules:
+1. Return a SINGLE JSON object — no prose, no markdown fences.
+2. Use ONLY sharps: C, C#, D, D#, E, F, F#, G, G#, A, A#, B.
+3. Preserve the detected key unless it is clearly wrong given the chord population.
+4. Replace clearly-implausible detections (out-of-key chords sandwiched by diatonic ones,
+   frequent triad flips like C→D#m→F caused by weak beats) with the CLOSEST diatonic /
+   likely chord in the key. Common substitutions to consider:
+     - lonely bVI/bII → likely V or IV
+     - sudden minor iii wedged in major → likely I or vi
+     - random dim/augmented → likely V7 or the leading-tone
+5. Merge back-to-back identical chords, but preserve overall length (~ same number of bars).
+6. Add roman numerals against the (possibly corrected) key.
+7. For EACH refined chord, include "freestyle_notes": 5-7 diatonic scale tones a beginner
+   can improvise with while that chord is held.
+8. Provide a short "refinement_notes" string (2-3 sentences) explaining what you cleaned
+   up and why — friendly, not academic.
+
+Schema:
+{
+  "key": "e.g. 'C major', 'A minor'",
+  "tempo_bpm": integer,
+  "progression": [
+    {
+      "roman": "e.g. I, IV, V7, vi",
+      "chord_name": "e.g. C, F, G7, Am",
+      "notes": ["C","E","G"],
+      "freestyle_notes": ["C","D","E","F","G","A","B"],
+      "start": <original approx start seconds>,
+      "end":   <original approx end seconds>
+    }
+  ],
+  "refinement_notes": "short explanation of what changed and why",
+  "confidence": "low" | "medium" | "high"
+}
+"""
+
+
+@api.post("/analyze/refine")
+async def analyze_refine(payload: RefineIn, user: dict = Depends(current_user)):
+    if not EMERGENT_LLM_KEY:
+        raise HTTPException(status_code=500, detail="LLM key not configured")
+    if not payload.chords:
+        raise HTTPException(status_code=400, detail="No chords to refine")
+
+    # Build a compact prompt payload — don't dump raw notes arrays if long
+    raw = [
+        {
+            "start": round(c.get("start", 0), 2),
+            "end":   round(c.get("end", 0), 2),
+            "chord": c.get("chord_name", "?"),
+        }
+        for c in payload.chords[:64]  # cap for prompt length
+    ]
+
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    session_id = f"refine_{user['user_id']}_{uuid.uuid4().hex[:8]}"
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=session_id,
+        system_message=REFINE_SYSTEM_PROMPT,
+    ).with_model("anthropic", "claude-sonnet-4-6")
+
+    user_text = (
+        f"Detected key: {payload.key}\n"
+        f"Detected tempo: {payload.tempo_bpm} bpm\n"
+        f"Duration: {payload.duration_sec or 'unknown'} sec\n"
+        f"Raw chord skeleton (from DSP — noisy!):\n"
+        f"{json.dumps(raw, indent=2)}\n\n"
+        f"Refine this into a clean, musical progression. Return the JSON now."
+    )
+
+    try:
+        response_text = await chat.send_message(UserMessage(text=user_text))
+    except Exception as e:
+        logger.exception("Refinement LLM error")
+        raise HTTPException(status_code=502, detail=f"AI refinement failed: {e}")
+
+    try:
+        data = _extract_json(response_text)
+    except Exception as e:
+        logger.error("Bad JSON from refinement model: %s", response_text[:500])
+        raise HTTPException(status_code=502, detail=f"AI returned invalid format: {e}")
+
+    return data
+
+
 @api.get("/ear-training/prompt")
 async def ear_training_prompt(mode: str = "quality", difficulty: str = "easy"):
     """Return a random ear-training challenge.

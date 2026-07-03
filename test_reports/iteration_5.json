@@ -1,0 +1,41 @@
+{
+  "summary": "Iteration 5 Nocturne test — hybrid DSP+LLM chord refinement via /api/analyze/refine (Claude Sonnet 4.6) and its /analyze UI (view-toggle raw/refined, refinement-notes, save-refined). Backend pytest: 41/41 passing (100%) — added TestAnalyzeRefine class with 3 new tests (401 unauth, 400 empty chords, happy-path with noisy skeleton [C, D#m, A#m, Dm] → diatonic refined progression). All 38 iteration-4 regression tests still green (auth, music, key explorer, ear-training 3 modes, MIDI export, sharing, brute-force lockout, CORS, AI generation, analyze/audio). Frontend Playwright: full /analyze refinement e2e verified end-to-end — admin login → /analyze → upload /tmp/test_prog.wav → analyze-result renders → refine-with-ai-btn visible → click refine → view-toggle appears after ~15s → refined view auto-selected → refinement-notes panel with clear 'What the AI changed' explanation ('D#m out-of-key sandwiched between C and A#m, replaced with IV (F major)... A#m non-diatonic, replaced with vi (Am)... final Dm kept as-is (ii)... giving I-IV-vi-ii'). Refined chips: [I·C, IV·F, vi·Am, ii·Dm] — all diatonic to C major ✅. view-raw shows original noisy chips [C, D#m, A#m, Dm]. view-refined shows refined chips. save-refined-btn only visible in refined view (hidden in raw ✅). Click save → POST /api/favorites → toast 'Saved to your library' → button label becomes 'Saved' → /saved page shows 'From test_prog.wav' with correct diatonic chips. analyze-reset returns to dropzone. All nav testids (nav-generate, nav-key, nav-ear, nav-saved, nav-analyze) work. Data flow verified: refined chips come from refined.progression[].chord_name; clicking analyze-chip-1 in refined view updates active-seg-name from 'C' to 'F' (matches refined.progression[1].chord_name).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Analyze page (refined view)", "issues": ["React console warning 'Encountered two children with the same key' fires when refinement_notes/freestyle_notes contains duplicate note letters (e.g. LLM sometimes returns ['C','D','E','F','G','A','B','C']). Cause: <span key={n}> at lines 363 and 371 in Analyze.jsx uses the note letter as key — duplicates within one chord array collide. Not blocking, view renders fine. Fix: use key={`${n}-${idx}`} or dedupe the note array before render."]},
+      {"screen": "Generate page (pre-existing)", "issues": ["Pre-existing dev-only React hydration warning '<span> cannot be a child of <option>' from Emergent build-time instrumentation on <option> elements in Generate.jsx. Not new in this iteration, not app code, not blocking."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "OPTIONAL polish: dedupe or index-key the note spans in Analyze.jsx lines 363 and 371 to eliminate the React duplicate-key warning when Claude returns a scale octave (e.g. ['C',...,'C'])."
+  ],
+  "critical_code_review_comments": [
+    "OK — /api/analyze/refine is correctly auth-gated (Depends(current_user) → 401 for anon), validates empty chords (→ 400), catches LLM exceptions and re-raises as 502 (not 500) as required, catches JSON parse failures and re-raises as 502, and caps prompt payload at 64 chord segments (good DoS guard).",
+    "OK — REFINE_SYSTEM_PROMPT is well-engineered: enforces JSON-only output (no fences), pins sharps notation, requests roman numerals + freestyle_notes (5-7 per chord) + refinement_notes explanation + confidence field. LLM output on the noisy [C, D#m, A#m, Dm] test payload was textbook I-IV-vi-ii in C major with a clean 3-sentence explanation. Model=anthropic/claude-sonnet-4-6 via emergentintegrations chosen well.",
+    "OK — session_id uses user_id + random hex for isolation. json.dumps of the raw skeleton keeps the prompt small (~500 chars) — fast token bill.",
+    "OK — Analyze.jsx state machine handles raw + refined + view cleanly: `displayedChords = view === 'refined' && refined ? refined.progression : (result?.chords || [])` — safe optional chaining. `activeIdx` is reset to 0 when toggling views. Save-refined visibility gated behind `{view === 'refined' && ...}` — verified hidden in raw view. `savedId` state changes button label to 'Saved' correctly.",
+    "MINOR — Analyze.jsx: refined view chip text 'I0:00C' (roman|time|chord) is a bit dense. Would benefit from a separator or line break. Cosmetic only.",
+    "MINOR — Analyze.jsx: duplicate-key warning when note arrays contain repeated letters (see design_issues). Trivial fix, doesn't affect functionality.",
+    "MINOR (existing) — server.py has grown to 797 lines (was 697). Previous iteration flagged 700-line threshold; now firmly over. Recommend splitting into routers (auth.py, music.py, ear_training.py, sharing.py, analyze.py, ai.py) next iteration.",
+    "OK — Emergent LLM key configured (EMERGENT_LLM_KEY in /app/backend/.env), no hardcoded creds, session_id per-user."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py (added TestAnalyzeRefine class — 3 new tests for /api/analyze/refine)",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "success_rate": {"backend": "100% (41/41)", "frontend": "100%"},
+  "test_credentials": "admin@nocturne.app / admin123 (from /app/memory/test_credentials.md) — worked. login_attempts collection cleaned. Admin NOT locked.",
+  "seed_data_creation": "TestAnalyzeRefine reuses /tmp/test_prog.wav (regenerated by TestAnalyzeAudio._ensure_wav if missing). Frontend save-refined test created 2 'From test_prog.wav' entries in admin's favorites — safe to leave (not test data pollution) but can be manually cleaned via /saved → Delete if desired.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend suite is now 41 tests in /app/backend/tests/backend_test.py. TestAnalyzeRefine sends a noisy [C, D#m, A#m, Dm] skeleton and asserts the refined progression has natural-note roots only (no #/b — because it's C major diatonic). LLM latency ~10-20s per call; test uses 90s timeout. server.py now 797 lines — SPLIT INTO ROUTERS in next iteration. Frontend Analyze.jsx has these iteration-5 testids: refine-with-ai-btn, view-toggle (children: view-raw, view-refined), refinement-notes, save-refined-btn. displayedChords helper switches between result.chords (raw) and refined.progression (refined) based on view state. save-refined-btn only renders when view==='refined'. Confirmed on live Claude API — response was fast (~15s) and returned a textbook I-IV-vi-ii clean-up with a friendly 'what changed' explanation. React key warning on duplicate note letters is minor (see action_items).",
+  "rca of the issue": "N/A — no functional issues. Only cosmetic React key warning when a note array contains duplicate letter names (e.g., freestyle scale [C,D,E,F,G,A,B,C]). One-line fix in Analyze.jsx if desired."
+}
