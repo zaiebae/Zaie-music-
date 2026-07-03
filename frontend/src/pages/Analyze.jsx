@@ -360,16 +360,16 @@ export default function Analyze() {
                 </div>
                 <div className="uppercase text-xs tracking-[0.25em] text-white/40 mb-2">Chord tones</div>
                 <div className="flex flex-wrap gap-2 mb-4">
-                  {activeChord.notes.map((n) => (
-                    <span key={n} className="text-sm font-mono px-3 py-1.5 bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">{n}</span>
+                  {activeChord.notes.map((n, i) => (
+                    <span key={`tone-${i}-${n}`} className="text-sm font-mono px-3 py-1.5 bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">{n}</span>
                   ))}
                 </div>
                 {view === "refined" && activeChord.freestyle_notes && (
                   <>
                     <div className="uppercase text-xs tracking-[0.25em] text-white/40 mb-2">Freestyle over this chord</div>
                     <div className="flex flex-wrap gap-2 mb-4">
-                      {activeChord.freestyle_notes.map((n) => (
-                        <span key={n} className="text-sm font-mono px-3 py-1.5 bg-white/5 border border-white/15 text-white/80">{n}</span>
+                      {activeChord.freestyle_notes.map((n, i) => (
+                        <span key={`fs-${i}-${n}`} className="text-sm font-mono px-3 py-1.5 bg-white/5 border border-white/15 text-white/80">{n}</span>
                       ))}
                     </div>
                   </>
