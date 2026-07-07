@@ -30,6 +30,10 @@ from music_data import (
     expand_progression,
 )
 from audio_analysis import analyze_audio
+from gamification import (
+    xp_delta_for, level_from_xp, next_level_xp, level_start_xp,
+    belt_from_level, combo_multiplier,
+)
 
 # --- Clients ---
 mongo_url = os.environ["MONGO_URL"]
